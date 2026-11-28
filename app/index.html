@@ -986,6 +986,15 @@ body.nomic [data-talk]{display:none!important}
 body.kid .kidhome .ktalk{background:#ffd0d0}
 body.kid .kidhome{flex-wrap:nowrap;gap:10px}body.kid .kidhome .kbig{flex:1;min-width:0;max-width:150px;padding:8px 6px;font-size:1.05rem}
 @media (orientation:landscape) and (max-height:520px){.sheet.talk{gap:6px}.tkmic{width:84px;height:84px}.tkmic span{font-size:2.4rem}.tkhead svg{width:44px;height:44px}.tkbub h2{font-size:1.1rem}.tkbtns .kbig{min-height:64px}}
+
+.rlrec{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.rlbox{display:flex;flex-direction:column;gap:6px}
+.rlv{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.voice.rl{flex-direction:row;text-align:left;gap:8px;padding:8px 10px;position:relative;align-items:center}
+.voice.rl svg{width:42px;height:42px;flex:none}
+.voice.rl small{display:block;font-weight:500;color:var(--ink-soft);font-size:.74rem;line-height:1.25}
+.voice.rl em{position:absolute;top:-9px;right:8px;font-style:normal;font-size:.7rem;background:var(--pick);border:2px solid var(--ink);border-radius:99px;padding:0 .5em}
+@media (max-width:420px){.rlv{grid-template-columns:1fr}}
 </style>
 
 <svg id="sprite" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
@@ -1089,7 +1098,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)))});
 addEventListener('pagehide',()=>DBG.log('sidan stängs/laddas om'));
 document.addEventListener('visibilitychange',()=>DBG.log('synlighet: '+document.visibilityState));
-DBG.log('start v45 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
+DBG.log('start v46 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1669,7 +1678,8 @@ const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drak
       <p class="mini">Lägg appen på hemskärmen: öppna länken i Safari → Dela → Lägg till på hemskärmen.</p>
     </div></div>`;
     $('#modal').onclick=e=>{if(e.target.classList.contains('mback')||e.target.closest('#tkClose'))$('#modal').innerHTML=''}},
-  say(t){try{if('speechSynthesis' in window&&LS.get('autoRead',true)){Unlock.start();speechSynthesis.cancel();const v=VOICES.find(x=>x.k===S.voice)||VOICES[0];Voice.say(Voice.utter(t,v))}}catch(e){}},
+  say(t){const tp=curP();if(PIPER.fits(tp)&&PIPER.ready(tp.piper)&&LS.get('autoRead',true)){piperUnlock();PIPER.say(t,tp).catch(()=>{});return}
+    try{if('speechSynthesis' in window&&LS.get('autoRead',true)){Unlock.start();speechSynthesis.cancel();const v=curP();Voice.say(Voice.utter(t,v))}}catch(e){}},
   ask(){this.say(this.q[this.i].t)},
   prog(p){const el=$('#tkProg');if(!el)return;el.hidden=p>=100||ASR.pipe!=null;el.querySelector('i').style.width=p+'%';el.querySelector('span').textContent=`Öronen vaknar … ${p} %`},
   all(){return Object.values(this.ans).join('. ')},
@@ -2134,7 +2144,7 @@ function openReader(st,noAuto){
   $('#rTitle').textContent=st.title+(st.series&&st.series.ep>1?` · Del ${st.series.ep}`:'');
   renderSheet();updFav();updVoiceBtn();updLangBtn();
   if(hasRec(st))Rec.prep(st);
-  if(!noAuto&&LS.get('autoRead',true)){if(prefRec(st))autoRead();else setTimeout(autoRead,450)}
+  if(!noAuto&&LS.get('autoRead',true)){if(prefRec(st))autoRead();else{if(PIPER.fits(curP()))piperUnlock();setTimeout(autoRead,450)}}
   else if(!LS.get('coachRead',false)){LS.set('coachRead',true);setTimeout(()=>toast('Bläddra med pilen ▶ – eller tryck Läs upp så läses sagan högt.'),700)}
 }
 const nSheets=()=>RD.st.pages.length+2;
@@ -2280,17 +2290,23 @@ const Voice={on:false,ok:'speechSynthesis' in window,all:[],get list(){const re=
   status(msg){$('#lisTxt').textContent=msg},
   start(){
     if(!this.ok){toast('Den här webbläsaren kan tyvärr inte läsa upp text.');return}
-    Unlock.start();Keep.start();this.on=true;this.heard=false;this.mute=false;this.gen=(this.gen||0)+1;const gen=this.gen;const p=VOICES.find(x=>x.k===S.voice)||VOICES[0];
+    const p=curP();if(PIPER.fits(p)){piperUnlock();if(!PIPER.ready(p.piper))Unlock.start()}else Unlock.start();
+    Keep.start();this.on=true;this.heard=false;this.mute=false;this.gen=(this.gen||0)+1;const gen=this.gen;
     $('#rRead').classList.add('on');$('#rRead').innerHTML=RB(true);$('#lisbar').hidden=false;$('#rPg').hidden=true;this.status(`${p.label} läser`);
     this.loop(gen,p);
   },
   async loop(gen,p){
-    const sv=curLang()==='sv';
-    if(RD.i===0&&p.intro&&sv)await this.speak(p.intro,p,gen,true);
+    const pip=PIPER.fits(p),sv=pip||curLang()==='sv';
+    if(pip&&!PIPER.ready(p.piper)){this.status(`Hämtar ${p.label}s röst …`);PIPER.load(p.piper,x=>{if(this.on&&gen===this.gen&&x<100)this.status(`Hämtar ${p.label}s röst … ${x} % (telefonens röst läser så länge)`)}).catch(()=>{})}
+    const say=async(text,nohl,i)=>{
+      if(pip&&!PIPER.ready(p.piper)&&(this.mute||!('speechSynthesis' in window))){try{await PIPER.load(p.piper)}catch(e){}if(!this.on||gen!==this.gen)return}
+      if(pip&&PIPER.ready(p.piper)){if(!this.heard||this.mute)this.status(`${p.label} läser`);const r=await piperSheet(i,text,p,gen,nohl);if(r===true||!this.on||gen!==this.gen)return}
+      await this.speak(text,p,gen,nohl)};
+    if(RD.i===0&&p.intro&&sv)await say(p.intro,true,-1);
     while(this.on&&gen===this.gen){
-      await this.speak(this.sheetText(RD.i),p,gen);
+      await say(this.sheetText(RD.i),false,RD.i);
       if(!this.on||gen!==this.gen)break;
-      if(RD.i>=nSheets()-1){if(p.outro&&sv&&RD.st.ending!=='cliff')await this.speak(p.outro,p,gen,true);if(gen===this.gen){this.stop();toast('Slut på sagan. God natt!')}break}
+      if(RD.i>=nSheets()-1){if(p.outro&&sv&&RD.st.ending!=='cliff')await say(p.outro,true,-1);if(pip)piperRecord(RD.st,p).catch(()=>{});if(gen===this.gen){this.stop();toast('Slut på sagan. God natt!')}break}
       await new Promise(r=>setTimeout(r,700));if(!this.on||gen!==this.gen)break;
       await flip(1);await new Promise(r=>setTimeout(r,450));
     }
@@ -2313,37 +2329,154 @@ const Voice={on:false,ok:'speechSynthesis' in window,all:[],get list(){const re=
   stop(){if(typeof Rec!=='undefined')Rec.stop();if(!this.on&&!$('#rRead').classList.contains('on'))return;this.on=false;this.gen=(this.gen||0)+1;try{speechSynthesis.cancel()}catch(e){}Unlock.stop();Keep.stop();$('#rRead').classList.remove('on');$('#rRead').innerHTML=RB(false);$('#lisbar').hidden=true;$('#rPg').hidden=false;document.querySelectorAll('.speaking').forEach(p=>p.classList.remove('speaking'))}
 };
 Voice.load();
+/* ============ Röstlabbets röster (Piper, körs i telefonen) ============
+   Teamets Röstlabb testar gratis röster varje dag: felandel i taligenkänning, kategori, licens och
+   styrgruppens blindtest. De bästa öppna rösterna körs här direkt i appen med sherpa-onnx (WebAssembly),
+   så uppläsningen kostar inget och fungerar utan nät när rösten väl är hämtad. */
+const PV=[
+  {k:'pv-alma',piper:'alma',lang:'sv',ev:'sv',label:'Alma',icon:'mamma',g:'f',pitch:1,rate:.92,dlg:1.04,speed:.95,
+   rl:{elo:1087,plats:'Etta bland de svenska rösterna i blindtestet',kat:'Nyhetsuppläsare · Formell presentation',lic:'Gratis med källhänvisning (CC BY 4.0)'},
+   intro:'Hej! Jag heter Alma. Kryp ner under täcket, så läser jag en saga för dig.',outro:'Snipp snapp snut. Sov så gott!'},
+  {k:'pv-nst',piper:'nst',lang:'sv',ev:'sv',label:'Berättaren',icon:'pappa',g:'m',pitch:1,rate:.9,dlg:1.06,speed:1.08,
+   rl:{elo:1079,plats:'Tvåa i blindtestet, bäst i kategorin Dramatisk berättare',kat:'Dramatisk berättare',lic:'Helt fri (CC0)'},
+   intro:'Är alla bekväma? Då ska ni få höra en saga.',outro:'Och så var sagan slut. Sov gott.'},
+  {k:'pv-lisa',piper:'lisa',lang:'sv',ev:'sv',label:'Lisa',icon:'v-flicka',g:'f',pitch:1,rate:.95,dlg:1.05,speed:.95,
+   rl:{elo:1055,plats:'Trea i blindtestet',kat:'Nyhetsuppläsare · Hjälpguide',lic:'Licens oklar enligt modellkortet'},
+   intro:'Hej hej! Nu ska vi läsa en saga tillsammans.',outro:'Slut! Den var bra, eller hur?'},
+  {k:'pv-alba',piper:'alba',lang:'en',ev:'en-gb-x-rp',label:'Alba (English)',icon:'mamma',g:'f',pitch:1,rate:.92,dlg:1.04,speed:.95,
+   rl:{elo:1134,plats:'Top of the English voices in the blind test',kat:'News reader · Help guide',lic:'Free with attribution (CC BY 4.0)'},
+   intro:'Hello! Snuggle up, and I will read you a story.',outro:'The end. Sleep tight!'},
+];
+const PVDEF='pv-alma';
+const curP=()=>PV.find(x=>x.k===S.voice)||curP();
+const PIPER={base:window.TTS_BASE||'https://martensondell-cmd.github.io/sagor/app/tts/',w:{},n:0,P:{},loaded:{},loading:{},pct:{},
+  ok(){let framed=false;try{framed=window.self!==window.top}catch(e){framed=true}
+    return !!window.SV_AI&&!framed&&typeof Worker!=='undefined'&&typeof WebAssembly==='object'},
+  fits(p){return !!(p&&p.piper&&this.ok()&&curLang()===p.lang)},
+  worker(name){if(this.w[name])return this.w[name];const url=this.base+name+'.worker.js';let w;
+    try{w=new URL(this.base).origin===location.origin?new Worker(url):null}catch(e){w=null}
+    if(!w){const src=`self.TTS_BASE=${JSON.stringify(this.base)};importScripts(${JSON.stringify(url)})`;w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})))}
+    w.onmessage=e=>{const p=this.P[e.data.id];if(!p)return;if(e.data.progress!=null){p.prog&&p.prog(e.data.progress);return}delete this.P[e.data.id];e.data.error?p.no(new Error(e.data.error)):p.ok(e.data)};
+    w.onerror=e=>{DBG.log('röst-worker '+name+': '+(e&&e.message));Object.keys(this.P).forEach(k=>{const p=this.P[k];if(p.w===name){delete this.P[k];p.no(new Error('worker'))}})};
+    return this.w[name]=w},
+  call(name,msg,prog){return new Promise((ok,no)=>{const id=++this.n;this.P[id]={ok,no,prog,w:name};this.worker(name).postMessage({...msg,id})})},
+  load(id,onp){if(this.loaded[id])return Promise.resolve();if(this.loading[id])return this.loading[id];
+    this.pct[id]=0;
+    const p=this.loading[id]=Promise.all([this.call('phon',{text:'hej',voice:'sv'}),
+      this.call('gen',{type:'load',base:this.base+'v/'+id+'/'},x=>{this.pct[id]=Math.round(x*100);onp&&onp(this.pct[id])})])
+      .then(()=>{this.loaded={[id]:true};this.pct[id]=100;onp&&onp(100);DBG.log('röst '+id+' redo')})
+      .catch(e=>{DBG.log('röst '+id+': '+(e&&e.message));throw e}).finally(()=>{if(this.loading[id]===p)delete this.loading[id]});
+    return p},
+  ready(id){return !!this.loaded[id]},
+  /* text → lista av meningar (fonem) */
+  async phon(text,ev){const r=await this.call('phon',{text,voice:ev});return r.sentences||[]},
+  gen(id,ph,speed){return this.call('gen',{type:'gen',base:this.base+'v/'+id+'/',phonemes:[ph],speed:speed||1})},
+  wav(f32,sr,padMs){const pad=Math.round(sr*(padMs||0)/1000),i16=new Int16Array(f32.length+pad);for(let i=0;i<f32.length;i++){const v=Math.max(-1,Math.min(1,f32[i]*1.25));i16[i]=v*32767}return{i16,url:URL.createObjectURL(wavBlob(i16,sr))}},
+  /* ett kort uttalande (förhandslyssning, ugglans frågor) */
+  async say(text,p){const a=Rec.el();const ss=await this.phon(text,p.ev);const parts=[];for(const s of ss){const r=await this.gen(p.piper,s,p.speed);parts.push(r.samples)}
+    const n=parts.reduce((x,y)=>x+y.length,0),all=new Float32Array(n);let o=0;parts.forEach(x=>{all.set(x,o);o+=x.length});
+    const w=this.wav(all,22050,150);a.onended=null;a.src=w.url;try{await a.play()}catch(e){}return w}};
+function piperUnlock(){const a=Rec.el();try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}a.onended=null;a.src=silentWavURL();try{const q=a.play();if(q&&q.catch)q.catch(()=>{})}catch(e){}}
+/* Läsning med Piper: meningarna räknas ut en i förväg medan föregående spelas.
+   Varje sida sparas också, så att hela boken blir en inspelning när den lästs igenom. */
+const PREC={sid:null,voice:null,sheets:{}};
+function precFor(st,p){if(PREC.sid!==st.id||PREC.voice!==p.piper){PREC.sid=st.id;PREC.voice=p.piper;PREC.sheets={}}return PREC}
+async function piperSheet(i,text,p,gen,nohl){
+  const st=RD.st,rec=precFor(st,p),a=Rec.el(),sr=22050;
+  const paras=text.split(/\n+/).map(x=>x.trim()).filter(x=>/[\wåäöÅÄÖ]/.test(x));
+  const parts=[];
+  for(let k=0;k<paras.length;k++){
+    if(!Voice.on||gen!==Voice.gen)return false;
+    const ss=await PIPER.phon(paras[k].replace(/[”“"]/g,''),p.ev);
+    const jobs=ss.map(s=>PIPER.gen(p.piper,s,p.speed));jobs.forEach(j=>j.catch(()=>{}));
+    if(!nohl)Voice.hl(paras[k]);
+    for(let j=0;j<jobs.length;j++){
+      let r;try{r=await jobs[j]}catch(e){DBG.log('piper gen: '+(e&&e.message));return false}
+      if(!Voice.on||gen!==Voice.gen)return false;
+      const last=j===jobs.length-1,pad=last?(k===paras.length-1?350:480):230;
+      const w=PIPER.wav(r.samples,r.sampleRate||sr,pad);parts.push(w.i16);
+      await new Promise(res=>{let done=false;const fin=()=>{if(done)return;done=true;URL.revokeObjectURL(w.url);res()};a.onended=fin;a.onerror=fin;a.src=w.url;
+        const q=a.play();if(q&&q.catch)q.catch(err=>{DBG.log('piper play: '+(err&&err.name));if(!Voice.heard){Voice.stop();needTap()}fin()});
+        Voice.heard=true;setTimeout(fin,(w.i16.length/sr)*1000+4000)});
+    }
+  }
+  if(!nohl){const n=parts.reduce((x,y)=>x+y.length,0),all=new Int16Array(n);let o=0;parts.forEach(x=>{all.set(x,o);o+=x.length});rec.sheets[i]=all}
+  return true;
+}
+/* Hela boken till en inspelning (utan att spela upp), eller av sidorna som redan lästs */
+async function piperRecord(st,p,onp){
+  await PIPER.load(p.piper,x=>onp&&onp(x*0.3,'Hämtar rösten'));
+  const rec=precFor(st,p),n=st.pages.length+2,sr=22050;
+  for(let i=0;i<n;i++){if(rec.sheets[i])continue;onp&&onp(30+70*i/n,'Läser in sida '+(i+1)+' av '+n);
+    const text=sheetText(st,i);const paras=text.split(/\n+/).map(x=>x.trim()).filter(x=>/[\wåäöÅÄÖ]/.test(x));const parts=[];
+    for(let k=0;k<paras.length;k++){const ss=await PIPER.phon(paras[k].replace(/[”“"]/g,''),p.ev);
+      for(let j=0;j<ss.length;j++){const r=await PIPER.gen(p.piper,ss[j],p.speed);const last=j===ss.length-1;parts.push(PIPER.wav(r.samples,sr,last?(k===paras.length-1?350:480):230).i16)}}
+    const m=parts.reduce((x,y)=>x+y.length,0),all=new Int16Array(m);let o=0;parts.forEach(x=>{all.set(x,o);o+=x.length});rec.sheets[i]=all}
+  return piperSave(st,p);
+}
+async function piperSave(st,p){
+  const rec=precFor(st,p),n=st.pages.length+2,sr=22050,gap=Math.round(sr*.6);
+  for(let i=0;i<n;i++)if(!rec.sheets[i])return false;
+  if(st.example||(st.audio&&st.audio.engine==='piper:'+p.piper))return false;
+  let len=0;const bounds=[];for(let i=0;i<n;i++){bounds.push(len/sr);len+=rec.sheets[i].length+gap}
+  const all=new Int16Array(len);let o=0;for(let i=0;i<n;i++){all.set(rec.sheets[i],o);o+=rec.sheets[i].length+gap}
+  const blob=wavBlob(all,sr);
+  try{const as=await getAssets();if(!as)return false;
+    const txt='SAGOAUDIO1|audio/wav|'+b64(await blob.arrayBuffer());
+    const r=await as.upload(new Blob([txt],{type:'text/plain'}),{type:'text/plain'});
+    const lab=p.label+' (Röstlabbet)';
+    st.audio={id:r.id,mime:'audio/wav',name:'saga-'+p.piper+'.wav',size:blob.size,dur:len/sr,bounds,label:lab,engine:'piper:'+p.piper};
+    AUD[r.id]=URL.createObjectURL(blob);ensureSaved(st);DBG.log('inspelning sparad: '+lab+' '+Math.round(len/sr)+' s');return true}
+  catch(e){DBG.log('piper spara: '+(e&&(e.code||e.message)));return false}
+}
+
+if(PIPER.ok()&&!LS.get('rlMig',false)){LS.set('rlMig',true);S.voice=PVDEF;LS.set('voice',PVDEF)}
+/* Röstlabbets aktuella topplista: den dagliga röstspaningen skriver tts/voices.json när blindtestet ändras */
+if(PIPER.ok())fetch(PIPER.base+'voices.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!Array.isArray(j.voices))return;
+  j.voices.forEach(v=>{if(!v||!v.k||!v.piper||!v.lang)return;const o=PV.find(x=>x.k===v.k);if(o)Object.assign(o,v);else PV.push({icon:'mamma',g:'f',pitch:1,rate:.92,dlg:1.04,speed:1,intro:v.lang==='sv'?'Hej! Nu ska jag läsa en saga för dig.':'Hello! Here is a story for you.',outro:v.lang==='sv'?'Slut. Sov så gott!':'The end. Sleep tight!',...v})});
+  PV.sort((a,b)=>(a.lang===b.lang?0:a.lang==='sv'?-1:1)||((b.rl&&b.rl.elo||0)-(a.rl&&a.rl.elo||0)));
+  if(j.standard&&PV.find(x=>x.k===j.standard)&&LS.get('rlStd','')!==j.standard){const was=LS.get('rlStd','');LS.set('rlStd',j.standard);if(!was||S.voice===was){S.voice=j.standard;LS.set('voice',S.voice)}}}).catch(()=>{});
 $('#lisStop').onclick=()=>Voice.stop();
 $('#rRead').onclick=()=>{$('#rRead').classList.remove('pulse');if(Voice.on||Rec.on){Voice.stop();return}
   if(RD.st&&prefRec(RD.st))return Rec.start();
   try{if('speechSynthesis' in window&&(speechSynthesis.speaking||speechSynthesis.pending)){speechSynthesis.cancel();setTimeout(autoRead,300);return}}catch(e){}
   autoRead()};
-const prefRec=st=>hasOwn(st)||!!(st&&st.audio&&LS.get('preferRec',true));
+const prefRec=st=>hasOwn(st)||!!(st&&st.audio&&LS.get('preferRec',true)&&!(st.audio.engine&&st.audio.engine.startsWith('piper:')&&(curP().piper?'piper:'+curP().piper:'')!==st.audio.engine&&curP().piper));
 function autoRead(){if(!RD.st||S.view!=='read')return;if(prefRec(RD.st))return Rec.start();Voice.start();
-  const g=Voice.gen;setTimeout(()=>{if(Voice.on&&Voice.gen===g&&!Voice.heard){Voice.stop();needTap()}},2600)}
+  const g=Voice.gen;if(PIPER.fits(curP()))return;setTimeout(()=>{if(Voice.on&&Voice.gen===g&&!Voice.heard){Voice.stop();needTap()}},2600)}
 /* När en ny saga ska skrivas säger rösten något direkt i trycket. Då har iPhone fått ett riktigt
    tal startat av användaren, och uppläsningen får sedan starta av sig själv när sagan är klar. */
-function sayHello(){try{if(!('speechSynthesis' in window)||Voice.on||!LS.get('autoRead',true)||curLangOK()===false)return;
-  Unlock.start();const v=VOICES.find(x=>x.k===S.voice)||VOICES[0];const u=Voice.utter(pick(['Nu hittar jag på en saga åt dig!','Vänta lite, nu skrivs sagan!','Spännande! Nu börjar jag skriva.']),v);Voice.say(u)}catch(e){}}
+function sayHello(){try{const hp=curP();if(PIPER.fits(hp)&&!Voice.on&&LS.get('autoRead',true)){piperUnlock();if(PIPER.ready(hp.piper)){PIPER.say(pick(['Nu hittar jag på en saga åt dig!','Vänta lite, nu skrivs sagan!','Spännande! Nu börjar jag skriva.']),hp).catch(()=>{});return}PIPER.load(hp.piper).catch(()=>{})}}catch(e){}
+  try{if(!('speechSynthesis' in window)||Voice.on||!LS.get('autoRead',true)||curLangOK()===false)return;
+  Unlock.start();const v=curP();const u=Voice.utter(pick(['Nu hittar jag på en saga åt dig!','Vänta lite, nu skrivs sagan!','Spännande! Nu börjar jag skriva.']),v);Voice.say(u)}catch(e){}}
 function curLangOK(){return true}
 function needTap(){const b=$('#rRead');if(b)b.classList.add('pulse');toast('Tryck på Läs upp så börjar sagan läsas.')}
 $('#rVoice').onclick=()=>{Voice.stop();openVoices()};
 $('#rLang').onclick=()=>{Voice.stop();if(RD.st.example&&!RD.st.tr){toast('Bygg en egen saga för att byta språk.');return}openLang(RD.st)};
-function updVoiceBtn(){const v=VOICES.find(x=>x.k===S.voice)||VOICES[0];$('#rVoiceL').textContent=mobile()?'Röst':'Röst: '+v.label}
+function updVoiceBtn(){const v=curP();$('#rVoiceL').textContent=mobile()?'Röst':'Röst: '+v.label}
 function RB(on){return on?`<svg class="bi" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg><span class="blab">Stoppa</span>`:`<svg class="bi" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5q2.5 3.5 0 7M19.5 5.5q5 6.5 0 13" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg><span class="blab">Läs upp</span>`}
 $('#rRead').innerHTML=RB(false);
 function voiceInfo(p){const{voice}=Voice.pick(p);return voice?`${esc(p.label)} använder telefonens röst <b>${esc(voice.name)}</b>.`:''}
 function voiceTip(){const b=Voice.best();if(b&&vscore(b)>=50)return'';return `<p class="note">Tips för mjukare röster: ladda ner en förbättrad svensk röst. På iPhone: Inställningar → Hjälpmedel → Talat innehåll → Röster → Svenska, välj till exempel Alva eller Oskar och hämta versionen <b>Förbättrad</b> eller <b>Premium</b>. Ladda sedan om sidan.</p>`}
-function vselHTML(){const p=VOICES.find(x=>x.k===S.voice)||VOICES[0];if(!Voice.list.length)return'';const cur=(LS.get('vmap',{})||{})[p.k]||'';return `<div class="field"><label for="vSel">Telefonens röst för ${esc(p.label.toLowerCase())}</label><select id="vSel"><option value="">Automatiskt (bästa som finns)</option>${Voice.list.map(v=>`<option ${v.name===cur?'selected':''}>${esc(v.name)}</option>`).join('')}</select></div>`}
+function vselHTML(){const p=curP();if(!Voice.list.length)return'';const cur=(LS.get('vmap',{})||{})[p.k]||'';return `<div class="field"><label for="vSel">Telefonens röst för ${esc(p.label.toLowerCase())}</label><select id="vSel"><option value="">Automatiskt (bästa som finns)</option>${Voice.list.map(v=>`<option ${v.name===cur?'selected':''}>${esc(v.name)}</option>`).join('')}</select></div>`}
 function recToggleHTML(){const st=RD.st;if(!hasRec(st))return'';return `<label class="row note" style="margin:0"><input type="checkbox" id="vRec" ${LS.get('preferRec',true)?'checked':''}> Använd bokens inspelning (${hasOwn(st)?'din röst':esc(st.audio.label||'inspelning')}) när jag trycker på Läs upp</label>`}
+
+function rlVoicesHTML(){const ok=PIPER.ok();
+  return `<div class="rlbox"><div class="lbl" style="margin:0">Röstlabbets bästa röster ${ok?'':'<span class="pill">i appen</span>'}</div>
+  <p class="mini">Teamets Röstlabb testar gratis röster varje dag, och de här vann blindtestet. De körs i telefonen, kostar inget och fungerar utan internet när de är hämtade (första gången cirka 95 MB, sedan 63 MB per röst).</p>
+  <div class="rlv">${PV.map((v,i)=>`<button class="voice rl" data-v="${v.k}" aria-pressed="${S.voice===v.k}">${ic(v.icon,'')}<span><b>${esc(v.label)}</b><small>${esc(v.rl.plats)}</small><small>${esc(v.rl.kat)} · ${esc(v.rl.lic)}</small></span>${i===0?'<em>Bäst</em>':''}</button>`).join('')}</div></div>`}
 function openVoices(){
   const svList=Voice.list.length;
-  $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="vh"><div class="sheet">${recToggleHTML()}<div><h2 id="vh">Vem ska läsa?</h2><p class="mini">Rösten läser sida för sida och bläddrar själv tills sagan är slut.</p></div><div class="voices">${VOICES.map(v=>`<button class="voice" data-v="${v.k}" aria-pressed="${S.voice===v.k}">${ic(v.k,'')}${v.label}</button>`).join('')}</div>${Voice.ok?'':'<p class="note">Den här webbläsaren saknar uppläsning. Prova Safari, Chrome eller Edge.</p>'}${Voice.ok&&!svList?'<p class="note">Ingen svensk röst hittades på enheten, så uppläsningen kan låta engelsk. Lägg till en svensk röst i enhetens inställningar för talsyntes.</p>':''}<p class="mini" id="vTest" aria-live="polite">Tryck på en röst för att höra hur den låter.</p><p class="mini" id="vInfo">${voiceInfo(VOICES.find(x=>x.k===S.voice)||VOICES[0])}</p><div id="vSelBox">${vselHTML()}</div>${voiceTip()}${soundTestHTML()}<div class="row" style="justify-content:space-between"><button class="btn sec" id="vBack">Avbryt</button><button class="btn" id="vGo" ${Voice.ok?'':'disabled'}>Börja läsa</button></div></div></div>`;
+  $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="vh"><div class="sheet">${recToggleHTML()}<div><h2 id="vh">Vem ska läsa?</h2><p class="mini">Rösten läser sida för sida och bläddrar själv tills sagan är slut.</p></div>${rlVoicesHTML()}<div class="lbl" style="margin:0">Telefonens röster</div><div class="voices">${VOICES.map(v=>`<button class="voice" data-v="${v.k}" aria-pressed="${S.voice===v.k}">${ic(v.k,'')}${v.label}</button>`).join('')}</div>${Voice.ok?'':'<p class="note">Den här webbläsaren saknar uppläsning. Prova Safari, Chrome eller Edge.</p>'}${Voice.ok&&!svList?'<p class="note">Ingen svensk röst hittades på enheten, så uppläsningen kan låta engelsk. Lägg till en svensk röst i enhetens inställningar för talsyntes.</p>':''}<p class="mini" id="vTest" aria-live="polite">Tryck på en röst för att höra hur den låter.</p><p class="mini" id="vInfo">${voiceInfo(curP())}</p><div id="vSelBox">${vselHTML()}</div>${voiceTip()}${soundTestHTML()}<div class="row" style="justify-content:space-between"><button class="btn sec" id="vBack">Avbryt</button><button class="btn" id="vGo" ${Voice.ok?'':'disabled'}>Börja läsa</button></div></div></div>`;
   const m=$('#modal');
-  m.onchange=e=>{if(e.target.id==='vRec'){LS.set('preferRec',e.target.checked);return}if(e.target.id!=='vSel')return;const p=VOICES.find(x=>x.k===S.voice)||VOICES[0];const mp=LS.get('vmap',{})||{};if(e.target.value)mp[p.k]=e.target.value;else delete mp[p.k];LS.set('vmap',mp);const vi=$('#vInfo');if(vi)vi.innerHTML=voiceInfo(p);try{Unlock.start();if(speechSynthesis.speaking)speechSynthesis.cancel();Voice.say(Voice.utter(p.intro,p))}catch(er){}};
+  m.onchange=e=>{if(e.target.id==='vRec'){LS.set('preferRec',e.target.checked);return}if(e.target.id!=='vSel')return;const p=curP();const mp=LS.get('vmap',{})||{};if(e.target.value)mp[p.k]=e.target.value;else delete mp[p.k];LS.set('vmap',mp);const vi=$('#vInfo');if(vi)vi.innerHTML=voiceInfo(p);try{Unlock.start();if(speechSynthesis.speaking)speechSynthesis.cancel();Voice.say(Voice.utter(p.intro,p))}catch(er){}};
   m.onclick=e=>{
     if(e.target.classList.contains('mback')||e.target.id==='vBack'){m.innerHTML='';return}
     const b=e.target.closest('[data-v]');if(b){S.voice=b.dataset.v;LS.set('voice',S.voice);m.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+      const pv=PV.find(x=>x.k===S.voice);if(pv){try{speechSynthesis.cancel()}catch(er){}const st=$('#vTest');if(!PIPER.ok()){if(st)st.textContent='Röstlabbets röster finns i Sagoverkstaden-appen på hemskärmen. Här läser telefonens röst i stället.';return}
+        if(curLang()!==pv.lang){if(st)st.textContent=pv.lang==='sv'?'Den här rösten läser svenska sagor. Byt språk på sagan till svenska.':'This voice reads stories in English. Switch the story language to English.';return}
+        piperUnlock();if(st)st.textContent=PIPER.ready(pv.piper)?'Lyssna …':`Hämtar ${pv.label}s röst …`;
+        PIPER.load(pv.piper,x=>{if(st&&x<100)st.textContent=`Hämtar ${pv.label}s röst … ${x} %`}).then(()=>PIPER.say(pv.intro,pv)).then(()=>{if(st)st.textContent='Rösten är hämtad och fungerar även utan internet.'}).catch(er=>{if(st)st.textContent='Rösten gick inte att hämta just nu. Kontrollera internet och försök igen.'});return}
       try{Unlock.start();if(speechSynthesis.speaking)speechSynthesis.cancel();const v=VOICES.find(x=>x.k===S.voice);const u=Voice.utter(v.intro,v);const vi=$('#vInfo');if(vi)vi.innerHTML=voiceInfo(v);const vs=$('#vSelBox');if(vs)vs.innerHTML=vselHTML();const st=$('#vTest');u.onstart=()=>{Voice.heard=true;if(st)st.textContent='Ljudet fungerar.'};Voice.say(u);setTimeout(()=>{if(st&&!Voice.heard)st.textContent='Inget ljud. I Claude-appen på iPhone fungerar uppläsning ofta inte. Öppna sidan i Safari i stället, och kontrollera att ljudlöst läge är av.'},2500)}catch(err){}return}
     const lt=e.target.closest('[data-lt]');if(lt){LT.run(+lt.dataset.lt);const d=$('#ltdiag');if(d)d.textContent=LT.diag();return}
     if(e.target.id==='vGo'){LS.set('voicePicked',true);updVoiceBtn();m.innerHTML='';if(RD.st&&hasRec(RD.st)&&LS.get('preferRec',true))Rec.start();else Voice.start()}
@@ -2384,7 +2517,7 @@ const LT={ac:null,
   t8(){Unlock.start();setTimeout(()=>{this.t1();setTimeout(()=>this.r(8,document.getElementById('lt-1').textContent),500)},300)},
   diag(){let all=0,sv=0;try{const v=speechSynthesis.getVoices();all=v.length;sv=v.filter(x=>/^sv/i.test(x.lang)).length}catch(e){}const os=(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0].replace(/_/g,'.');return `Talsyntes: ${'speechSynthesis' in window?'finns':'saknas'} · röster: ${all} (svenska: ${sv}) · ${os}`}
 };
-function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v45)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
+function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v46)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
 
 /* ============ film export ============ */
 const FW=1080,FH=1350,IX=60,IY=60,IW=960,IH=720;
@@ -2482,7 +2615,7 @@ function openFilm(){
   const m=$('#modal');
   m.onclick=async e=>{
     if(e.target.id==='fBack'||e.target.classList.contains('mback')){if(FILM.busy){FILM.cancel=true;return}m.innerHTML='';return}
-    const vb=e.target.closest('[data-v]');if(vb){S.voice=vb.dataset.v;LS.set('voice',S.voice);m.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b===vb));try{Unlock.start();if(speechSynthesis.speaking)speechSynthesis.cancel();const v=VOICES.find(x=>x.k===S.voice);Voice.say(Voice.utter(v.intro,v))}catch(er){}return}
+    const vb=e.target.closest('[data-v]');if(vb){S.voice=vb.dataset.v;LS.set('voice',S.voice);m.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b===vb));try{Unlock.start();if(speechSynthesis.speaking)speechSynthesis.cancel();const v=curP();Voice.say(Voice.utter(v.intro,v))}catch(er){}return}
     if(e.target.id==='fRec'){m.innerHTML='';openEL(st);return}
     if(e.target.id==='fPlay'){if(FILM.busy)return;try{speechSynthesis.cancel()}catch(er){}playFilm(st,$('#fMusic').checked);return}
     if(e.target.id==='fGo'){
@@ -2503,7 +2636,7 @@ function openFilm(){
 /* ============ film player with narrator ============ */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function playFilm(st,music){
-  const p=VOICES.find(x=>x.k===S.voice)||VOICES[0];
+  const p=curP();
   $('#modal').innerHTML='';
   const ov=document.createElement('div');ov.className='player';ov.innerHTML=`<p class="mini" style="color:#fff">Förbereder filmen …</p>`;document.body.appendChild(ov);
   try{await Promise.all([document.fonts.load('40px Andika'),document.fonts.load('800 60px Grandstander')])}catch(e){}
@@ -2650,9 +2783,15 @@ function openEL(st){
   if(window.SV_AI&&SV_AI.elVoices&&!openEL.v){openEL.v=1;SV_AI.elVoices().then(v=>{if(v&&v.length){EL_VOICES=v;if($('#elh'))openEL(st)}else openEL.v=0}).catch(()=>{openEL.v=0})}
   const vid=LS.get('elVoice',EL_VOICES[0].id);
   $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="elh"><div class="sheet">
-    <div><h2 id="elh">Riktig berättarröst</h2><p class="mini">Läs in "${esc(st.title)}" med en naturlig röst från ElevenLabs. Det drar krediter från ditt ElevenLabs-konto.</p></div>
+    <div><h2 id="elh">Riktig berättarröst</h2><p class="mini">Läs in "${esc(st.title)}" så att boken har en färdig inspelning.</p></div>
+    ${(()=>{const pv=PV.find(x=>x.k===S.voice&&x.lang===curLang())||PV.find(x=>x.lang===curLang());if(!pv)return'';
+      if(!PIPER.ok())return `<p class="note">Gratis inspelning med Röstlabbets röster (${PV.filter(x=>x.lang===curLang()).map(x=>esc(x.label)).join(', ')}) finns i Sagoverkstaden-appen på hemskärmen.</p>`;
+      const has=st.audio&&st.audio.engine==='piper:'+pv.piper;
+      return `<div class="note rlrec"><b>Gratis: spela in boken med ${esc(pv.label)}</b><span class="mini">Röstlabbets bästa röst. Inspelningen görs i telefonen och sparas i boken, så nästa uppläsning startar direkt och fungerar utan internet.</span>${has?'<span class="mini good">Boken har redan en inspelning med '+esc(pv.label)+'.</span>':`<button class="btn" id="plGo" data-pv="${pv.k}">Spela in med ${esc(pv.label)}</button>`}<span class="mini" id="plMsg" aria-live="polite"></span></div>`})()}
+
     ${st.audio?`<p class="note">Boken har en inspelning (${esc(st.audio.label||st.audio.name||'ljudfil')}). Läs upp och filmen använder den. <button class="link" id="elRm">Ta bort inspelningen</button></p>`:''}
     <div class="note row" style="justify-content:space-between;margin:0"><span>Vill du hellre läsa själv? Spela in sidan för sidan med din egen röst.</span><button class="btn sec" id="elOwn">Spela in själv</button></div>
+    <div class="lbl" style="margin:0">ElevenLabs (sista utvägen)</div><p class="mini">Kostar krediter från ditt ElevenLabs-konto. Använd bara om Röstlabbets röster inte räcker.</p>
     <div class="lbl" style="margin:0">1. Välj röst</div>
     <div class="elv">${EL_VOICES.map(v=>`<button class="voice" data-elv="${v.id}" aria-pressed="${v.id===vid}">${ic(v.ic,'')}<span><b>${esc(v.name)}</b><small>${esc(v.d)}</small></span></button>`).join('')}</div>
     <div class="lbl" style="margin:0">2. Läs in</div>
@@ -2671,6 +2810,10 @@ function openEL(st){
     if(e.target.id==='elClose'||e.target.classList.contains('mback')){m.innerHTML='';return}
     const vb=e.target.closest('[data-elv]');if(vb){LS.set('elVoice',vb.dataset.elv);m.querySelectorAll('[data-elv]').forEach(b=>b.setAttribute('aria-pressed',b===vb));EL.est=null;$('#elGo').textContent='Visa kostnad och läs in';$('#elMsg').textContent='';return}
     if(e.target.id==='elOwn'){DBG.log('klick: Spela in själv (röstrutan)');m.innerHTML='';openStudio(st);return}
+    if(e.target.id==='plGo'){const pv=PV.find(x=>x.k===e.target.dataset.pv);const b=e.target,msg=$('#plMsg');b.disabled=true;Voice.stop();
+      try{const ok=await piperRecord(st,pv,(x,t)=>{if(msg)msg.textContent=`${t} … ${Math.round(x)} %`});
+        if(msg)msg.textContent=ok?'Klart! Tryck på Läs upp för att höra boken.':'Inspelningen kunde inte sparas här.';if(ok){toast('Inspelningen ligger nu i boken');b.remove()}else b.disabled=false}
+      catch(er){if(msg)msg.textContent='Det gick inte att spela in just nu. Kontrollera internet första gången och försök igen.';b.disabled=false}return}
     if(e.target.id==='elGo')return elGo(st,e.target);
     if(e.target.id==='elFallback'){m.innerHTML='';LS.set('preferRec',false);if(LS.get('voicePicked',false))Voice.start();else openVoices();return}
     if(e.target.id==='elCheck')return elCheck(st,true);
@@ -2866,7 +3009,7 @@ async function storyTrack(st){
   }
   const url=await audioURL(st);let dur=st.audio.dur;
   if(!dur||dur<2)dur=await new Promise(r=>{const a=new Audio();a.preload='metadata';a.onloadedmetadata=()=>r(a.duration||60);a.onerror=()=>r(60);setTimeout(()=>r(60),5000);a.src=url});
-  return{url,dur,bounds:sheetBounds(st,dur),label:st.audio.label||'Inspelningen'};
+  return{url,dur,bounds:(st.audio.bounds&&st.audio.bounds.length===st.pages.length+2)?st.audio.bounds:sheetBounds(st,dur),label:st.audio.label||'Inspelningen'};
 }
 const STU={st:null,i:0,busy:false,player:null,mode:null,state:'idle',auto:LS.get('stAuto',true),msg:''};
 const LIVE={stream:null,ac:null,an:null,rec:null,chunks:[],raf:0,t0:0,cdT:0,heard:false,maxLv:0,discard:false};
