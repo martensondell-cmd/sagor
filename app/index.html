@@ -187,7 +187,7 @@ function repairJSON(s){let depth=[],inStr=false,esc=false,lastPageEnd=-1;
   if(lastPageEnd<0)throw new Error('ogiltig JSON');
   const o=JSON.parse(s.slice(0,lastPageEnd+1)+']}');o.truncated=true;return o}
 function waitNote(sec){const t='Gratis-AI:n har kö – fortsätter om '+sec+' sekunder …';const el=document.getElementById('gsub')||document.getElementById('aiProg');if(el)el.textContent=t;else if(window.toast)toast(t)}
-async function runEngine(k,input,opts){try{return await ENGINES[k].run(input,Object.assign({onWait:waitNote},opts),cfg())}
+async function runEngine(k,input,opts){const t=Date.now();opts.onAlive&&opts.onAlive();DBGlog('AI '+k+' startar');try{const r=await ENGINES[k].run(input,Object.assign({},opts,{onWait:s=>{waitNote(s);DBGlog('AI '+k+': kö, väntar '+s+' s');opts.onAlive&&opts.onAlive()}}),cfg());DBGlog('AI '+k+' klar efter '+Math.round((Date.now()-t)/1000)+' s, '+String(r||'').length+' tecken');return r}
   catch(e){if(e&&e.name==='AbortError')throw{code:'cancelled'};if(e&&e.code)throw e;throw{code:'tool_error',message:String(e&&e.message||e)}}}
 async function sample(input,opts){opts=opts||{};const ks=(await chain()).filter(k=>k!=='bridge');
   if(!ks.length)throw (cfg().engine||'none')==='none'?{code:'not_granted',message:'Ingen AI'}:{code:'bridge_plain',message:'Den här delen görs utan AI'};
@@ -199,8 +199,8 @@ sample.json=async(input,opts)=>{opts=opts||{};const ks=await chain();
   const ask=(typeof input==='string'?input:msgs(input).map(m=>m.content).join('\n\n'))+'\n\nSvara endast med giltig JSON, utan förklaringar och utan kodblock.';
   let last;
   for(const k of ks){
-    if(k==='bridge')return bridgeAsk(ask.replace(/\n\nSvara endast med giltig JSON[^\n]*$/,'')+BRIDGE_TAIL,parseJSON,last);
-    try{const t=await runEngine(k,ask,opts);try{return parseJSON(t)}catch(e){const t2=await runEngine(k,ask+'\n\nDitt förra svar var inte giltig JSON. Svara bara med JSON-objektet.',Object.assign({},opts,{onText:null}));return parseJSON(t2)}}
+    if(k==='bridge'){opts.onPause&&opts.onPause(true);try{return await bridgeAsk(ask.replace(/\n\nSvara endast med giltig JSON[^\n]*$/,'')+BRIDGE_TAIL,parseJSON,last)}finally{opts.onPause&&opts.onPause(false)}}
+    try{const t=await runEngine(k,ask,opts);try{return parseJSON(t)}catch(e){DBGlog('AI '+k+': svaret var inte giltig JSON, frågar igen');const t2=await runEngine(k,ask+'\n\nDitt förra svar var inte giltig JSON. Svara bara med JSON-objektet.',Object.assign({},opts,{onText:null}));return parseJSON(t2)}}
     catch(e){if(e&&e.code==='cancelled')throw e;last=e;DBGlog('AI '+k+' misslyckades: '+(e&&(e.code+' '+(e.message||'')).slice(0,120)))}}
   throw last||{code:'tool_error'}};
 function DBGlog(m){try{window.DBG&&DBG.log(m)}catch(e){}}
@@ -271,7 +271,7 @@ async function open(after,why){onDone=after||null;const c=cfg();const m=document
     </details>
     <p class="mini">Nycklarna sparas bara i den här webbläsaren och skickas direkt till respektive tjänst.</p>
     <p class="mini stmsg" id="aiProg" aria-live="polite"></p>
-    <div class="row" style="justify-content:flex-end"><button class="btn sec" id="aiTest">Testa</button><button class="btn" id="aiSave">${onDone?'Spara och skriv sagan':'Spara'}</button></div>
+    <div class="row" style="justify-content:space-between"><button class="chipbtn" id="dbgOpen">🩺 Felsökningslogg</button><span class="row"><button class="btn sec" id="aiTest">Testa</button><button class="btn" id="aiSave">${onDone?'Spara och skriv sagan':'Spara'}</button></span></div>
   </div></div>`;
   const read=()=>{const n=cfg();n.engine=(m.querySelector('[name=aieng]:checked')||{}).value||'none';['gemini','claude','openai','eleven'].forEach(k=>{const el=document.getElementById('k-'+k);if(el)n[k+'Key']=el.value.trim()});
     if(n.engine!=='auto'&&ENGINES[n.engine]&&ENGINES[n.engine].key&&!n[n.engine+'Key']){const el=document.getElementById('k-'+n.engine);if(el)el.focus();throw new Error('Skriv in nyckeln för '+ENGINES[n.engine].label+'.')}
@@ -316,7 +316,7 @@ function installGuide(force){
     if(t.id==='insAndroid'&&BIP){BIP.prompt();try{const r=await BIP.userChoice;if(r.outcome==='accepted'){localStorage.setItem('sv:installSeen','1');ov.remove()}}catch(er){}}};
 }
 document.addEventListener('DOMContentLoaded',()=>setTimeout(()=>installGuide(false),900));
-window.SV_AI={open,installGuide,localOnly:()=>(cfg().engine||'none')==='none',elFile:async id=>{const j=EL_JOBS[id];return new File([j.blob],'berattarrost.mp3',{type:'audio/mpeg'})},elVoices,pickEngine,ENGINES,kv};
+window.SV_AI={parse:parseJSON,open,installGuide,localOnly:()=>(cfg().engine||'none')==='none',elFile:async id=>{const j=EL_JOBS[id];return new File([j.blob],'berattarrost.mp3',{type:'audio/mpeg'})},elVoices,pickEngine,ENGINES,kv};
 document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('aiBtn');if(b){b.hidden=false;b.onclick=()=>{if(typeof KID!=='undefined'&&KID.on)KID.gate(()=>open());else open()}}
   const st=document.createElement('style');st.textContent=`.aiopts{display:flex;flex-direction:column;gap:6px}
 .aiopt{display:flex;gap:10px;align-items:flex-start;border:2.5px solid var(--edge);border-radius:14px;padding:8px 10px;cursor:pointer;background:#fff}
@@ -488,6 +488,7 @@ textarea{width:100%;resize:vertical;min-height:70px}
 .pbar{width:min(320px,90%);height:20px;border:3px solid var(--ink);border-radius:99px;overflow:hidden;background:#fff}
 .pbar i{display:block;height:100%;width:4%;background:repeating-linear-gradient(-45deg,var(--pick),var(--pick) 10px,#ffe58a 10px,#ffe58a 20px);background-size:28px 28px;animation:barmove 1s linear infinite;transition:width .2s linear;border-right:3px solid var(--ink)}
 @keyframes barmove{to{background-position:28px 0}}
+.genslow{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:22em}
 .pbar.think i{width:30%;animation:think 1.6s ease-in-out infinite alternate}
 @keyframes think{from{margin-left:0}to{margin-left:70%}}
 .msg{font-family:var(--f-display);font-weight:700;color:var(--ink-soft);min-height:1.4em}
@@ -1101,12 +1102,19 @@ body.kid .kidhome{flex-wrap:nowrap;gap:10px}body.kid .kidhome .kbig{flex:1;min-w
 <div class="toast" id="toast" hidden></div>
 
 <script>
-window.DBG={log(m){try{const k='sv:dbg';const a=JSON.parse(localStorage.getItem(k)||'[]');a.push(new Date().toTimeString().slice(0,8)+' '+String(m).slice(0,300));localStorage.setItem(k,JSON.stringify(a.slice(-60)))}catch(e){}},get(){try{return JSON.parse(localStorage.getItem('sv:dbg')||'[]')}catch(e){return[]}},clear(){try{localStorage.removeItem('sv:dbg')}catch(e){}}};
-addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.lineno||'?')));
-addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)))});
-addEventListener('pagehide',()=>DBG.log('sidan stängs/laddas om'));
-document.addEventListener('visibilitychange',()=>DBG.log('synlighet: '+document.visibilityState));
-DBG.log('start v48 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
+window.DBG=(()=>{const K='sv:dbg',sid=Date.now().toString(36).slice(-5)+Math.random().toString(36).slice(2,5);let buf;try{buf=JSON.parse(localStorage.getItem(K)||'[]')}catch(e){buf=[]}if(!Array.isArray(buf))buf=[];
+  let saveT=0,dirty=false,first=buf.length;const marks={};
+  const ts=()=>{const d=new Date();return d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')};
+  const save=()=>{clearTimeout(saveT);saveT=0;try{localStorage.setItem(K,JSON.stringify(buf.slice(-400)))}catch(e){}};
+  return{sid,t0:Date.now(),
+    log(m){let v='-';try{v=S.view}catch(e){}buf.push(ts()+' ['+v+'] '+String(m).slice(0,260));if(buf.length>520){first=Math.max(0,first-(buf.length-400));buf=buf.slice(-400)}dirty=true;if(!saveT)saveT=setTimeout(save,500)},
+    mark(k){marks[k]=performance.now()},since(k){return marks[k]==null?'?':((performance.now()-marks[k])/1000).toFixed(1)+' s'},
+    get(){return buf.slice()},session(){return buf.slice(first)},clear(){buf=[];first=0;save()},flush:save,takeDirty(){const d=dirty;dirty=false;return d}}})();
+addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.lineno||'?')+':'+(e.colno||'?')));
+addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)).slice(0,160))});
+addEventListener('pagehide',()=>{DBG.log('sidan stängs/laddas om');DBG.flush()});
+document.addEventListener('visibilitychange',()=>{DBG.log('synlighet: '+document.visibilityState);if(document.hidden)DBG.flush()});
+DBG.log('start v49 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1566,7 +1574,7 @@ const EXAMPLE={id:'exempel',example:true,title:'Draken som var rädd för mörkr
 const VIEWS={home:'#v-home',bygg:'#v-build',gen:'#v-gen',read:'#v-read',hyllan:'#v-lib',barnen:'#v-kids'};
 function show(v,push=true){
   if(v!=='read'){Voice.stop();try{if(!PIPER.recording)PIPER.free()}catch(e){}}
-  S.view=v;for(const[k,sel]of Object.entries(VIEWS))$(sel).hidden=k!==v;document.body.classList.toggle('reading',v==='read');
+  if(S.view!==v)DBG.log('vy: '+S.view+' → '+v);S.view=v;for(const[k,sel]of Object.entries(VIEWS))$(sel).hidden=k!==v;document.body.classList.toggle('reading',v==='read');
   document.querySelectorAll('.nav .chipbtn').forEach(b=>b.setAttribute('aria-current',(b.dataset.go||(b.id==='homeBtn'?'home':''))===v?'page':'false'));
   if(push&&['home','bygg','hyllan','barnen'].includes(v)){try{history.replaceState(null,'',v==='home'?location.pathname+location.search:'#'+v)}catch(e){}}
   if(v==='home')renderHome();if(v==='bygg')renderBuild();if(v==='hyllan')renderLib();if(v==='barnen')renderKids();
@@ -1766,7 +1774,7 @@ function fitTiles(){
 }
 addEventListener('resize',()=>{if(S.view==='bygg')fitTiles()});
 $('#ribbons').addEventListener('click',e=>{const b=e.target.closest('.rib');if(b){S.cat=b.dataset.cat;renderBuild()}});
-$('#qnext').addEventListener('click',e=>{S.cat=e.currentTarget.dataset.cat;renderBuild();const r=document.querySelector(`.rib[data-cat="${S.cat}"]`);if(r)r.scrollIntoView({inline:'center',block:'nearest'})});
+$('#qnext').addEventListener('click',e=>{S.cat=e.currentTarget.dataset.cat;renderBuild();ribTo(S.cat)});
 $('#tiles').addEventListener('click',e=>{const b=e.target.closest('.tile');if(!b)return;toggleSel(b.dataset.k)});
 const MAXSEL=20;
 function toggleSel(k){
@@ -1798,10 +1806,40 @@ $('#recipe').addEventListener('click',e=>{
 });
 $('#recipe').addEventListener('change',e=>{if(e.target.id==='ageSel')S.age=+e.target.value});
 $('#tray').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.id==='doneBtn2'){openFinish();return}
-  if(b&&b.id==='trNext'){const ci=CATS.findIndex(c=>c.id===S.cat);S.cat=CATS[Math.min(ci+1,CATS.length-1)].id;renderBuild();const r=document.querySelector(`.rib[data-cat="${S.cat}"]`);if(r)r.scrollIntoView({inline:'center',block:'nearest'});$('#tiles').scrollTop=0;return}const rm=e.target.closest('[data-rm]');if(rm)toggleSel(rm.dataset.rm)});
+  if(b&&b.id==='trNext'){const ci=CATS.findIndex(c=>c.id===S.cat);S.cat=CATS[Math.min(ci+1,CATS.length-1)].id;renderBuild();ribTo(S.cat);$('#tiles').scrollTop=0;return}const rm=e.target.closest('[data-rm]');if(rm)toggleSel(rm.dataset.rm)});
 
 /* ============ barnläge / vuxenläge ============ */
 
+/* scrolla bara inuti en ruta, aldrig hela sidan (scrollIntoView flyttar den låsta sidan på iPhone och då hamnar trycken fel) */
+function ribTo(cat){const r=document.querySelector(`.rib[data-cat="${cat}"]`),box=r&&r.parentElement;if(!r||!box)return;const rr=r.getBoundingClientRect(),br=box.getBoundingClientRect();box.scrollLeft+=(rr.left+rr.width/2)-(br.left+br.width/2)}
+function boxTo(el,box){if(!el||!box)return;const rr=el.getBoundingClientRect(),br=box.getBoundingClientRect();if(rr.top<br.top+8||rr.bottom>br.bottom-8){try{box.scrollTo({top:box.scrollTop+rr.top-br.top-16,behavior:reduce?'auto':'smooth'})}catch(e){box.scrollTop+=rr.top-br.top-16}}}
+/* ============ felsökning i bakgrunden: tryck som inte gav något, frysningar, vridning ============ */
+(()=>{const desc=el=>{if(!el||!el.tagName)return'-';const d=el.dataset||{};return el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(d.go?'[go='+d.go+']':'')+(d.act?'[act='+d.act+']':'')+(d.k?'[k='+d.k+']':'')+(d.cat?'[cat='+d.cat+']':'')+(!el.id&&el.classList.length?'.'+el.classList[0]:'')+(el.disabled?'(avstängd)':'')};
+  const geo=()=>{const vv=window.visualViewport;return innerWidth+'x'+innerHeight+(vv?' vv '+Math.round(vv.width)+'x'+Math.round(vv.height)+' zoom '+vv.scale.toFixed(2)+' förskj '+Math.round(vv.offsetLeft)+','+Math.round(vv.offsetTop):'')+' scroll '+Math.round(scrollX)+','+Math.round(scrollY)+' body '+document.body.scrollTop+' html '+document.documentElement.scrollTop};
+  window.DBGgeo=geo;
+  let beat=Date.now();setInterval(()=>{const n=Date.now(),g=n-beat;beat=n;if(g>2500&&!document.hidden)DBG.log('appen hackade/frös '+(g/1000).toFixed(1)+' s')},1000);
+  const SEL='button,[data-go],[data-act],.tile,.rib,label,a';let pd=null;
+  document.addEventListener('pointerdown',e=>{const b=e.target.closest&&e.target.closest(SEL);pd=b?{b,t:Date.now(),x:e.clientX,y:e.clientY,ok:false}:null},true);
+  document.addEventListener('click',e=>{if(pd)pd.ok=true;const b=e.target.closest&&e.target.closest(SEL);if(b)DBG.log('tryck '+desc(b))},true);
+  document.addEventListener('pointerup',e=>{const p=pd;if(!p)return;const x=e.clientX,y=e.clientY;setTimeout(()=>{if(!p.ok&&Math.hypot(x-p.x,y-p.y)<14){const h=document.elementFromPoint(x,y);DBG.log('TRYCK GAV INGET: '+desc(p.b)+', under fingret '+desc(h&&h.closest?(h.closest(SEL)||h):h)+' | '+geo())}},400)},true);
+  const lock=()=>mobileLock();
+  const fix=()=>{if(!lock())return;try{if(scrollX||scrollY)window.scrollTo(0,0);const de=document.documentElement,bd=document.body;if(de.scrollTop||de.scrollLeft){de.scrollTop=0;de.scrollLeft=0}if(bd.scrollTop||bd.scrollLeft){bd.scrollTop=0;bd.scrollLeft=0}const a=$('.app');if(a&&(a.scrollTop||a.scrollLeft)){a.scrollTop=0;a.scrollLeft=0}}catch(e){}};
+  let lastO=null,rT=[];
+  const onRot=why=>{const o=innerWidth>innerHeight?'liggande':'stående';
+    if(o!==lastO){if(lastO)DBG.log('vriden till '+o+' ('+why+') '+geo());lastO=o;
+      const vm=document.querySelector('meta[name=viewport]');if(vm&&isIOS()&&/maximum-scale/.test(vm.content)){const c=vm.content;vm.content=c.replace(/maximum-scale=[\d.]+/,'maximum-scale=1.0001');setTimeout(()=>{vm.content=c},60)}}
+    rT.forEach(clearTimeout);rT=[0,120,350,800,1500].map(d=>setTimeout(()=>{fix();try{if(S.view==='bygg')fitTiles();if(S.view==='read'&&!RD.busy)fitPage();fitSheet()}catch(e){}},d))};
+  addEventListener('orientationchange',()=>onRot('vridning'));addEventListener('resize',()=>onRot('storlek'));
+  if(window.visualViewport)visualViewport.addEventListener('resize',()=>{if(visualViewport.scale>1.02)DBG.log('sidan är inzoomad '+geo())});
+  addEventListener('scroll',()=>{if(lock()&&(scrollY||scrollX)){DBG.log('sidan flyttades '+geo());fix()}},{passive:true});
+  document.addEventListener('focusout',()=>setTimeout(fix,300));
+  setTimeout(()=>{lastO=innerWidth>innerHeight?'liggande':'stående'},0);
+})();
+/* i Claude: loggen sparas i artefaktens databas så att Claude kan läsa den direkt */
+(async()=>{if(window.SV_AI||!window.claude||!claude.use)return;let db=null;try{db=await claude.use('db')}catch(e){}if(!db)return;
+  const push=async()=>{if(!DBG.takeDirty())return;try{await db.doc('logg/'+DBG.sid).set({v:'v49',start:DBG.t0,upd:Date.now(),ua:(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0],lines:DBG.session().slice(-220)})}catch(e){}};
+  setTimeout(push,4000);setInterval(push,15000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push()})})();
+document.addEventListener('click',e=>{if(e.target&&e.target.id==='dbgOpen'){e.stopPropagation();showDiag('Felsökningslogg','')}},true);
 /* ============ lås zoom (nyp, dubbeltryck) ============ */
 (()=>{const no=e=>{try{e.preventDefault()}catch(_){}};
   ['gesturestart','gesturechange','gestureend'].forEach(t=>document.addEventListener(t,no,{passive:false}));
@@ -2049,18 +2087,32 @@ async function startStory(o){
   const ctl=new AbortController();GEN.ctl=ctl;
   progStart(c);
   /* vakt: om AI:n slutar svara blir det en enklare saga i stället för en evig väntan */
-  let last=Date.now(),seen=false,stallNo;const t0=Date.now(),guard=new Promise((_,no)=>{stallNo=no});guard.catch(()=>{});
-  const wd=setInterval(()=>{const q=Date.now()-last;if((seen?q>45000:q>90000)||Date.now()-t0>240000){clearInterval(wd);DBG.log('sagan: AI:n svarade inte i tid');try{ctl.abort()}catch(e){}stallNo({code:'stall'})}},1000);
+  /* Tänkande ("Thinking…"), kö och byte av AI räknas som livstecken. Klistra-in-läget (egen AI-app) pausar vakten helt. */
+  let last=Date.now(),seen=false,stallNo,paused=0,pausedAt=0,slow=false,txt='';const t0=Date.now(),guard=new Promise((_,no)=>{stallNo=no});guard.catch(()=>{});
+  DBG.mark('gen');DBG.log('sagan: börjar ('+(window.SV_AI?'appen':'Claude')+', '+c.pages+' sidor)');
+  const alive=()=>{last=Date.now()};
+  const wd=setInterval(()=>{if(pausedAt)return;const n=Date.now(),q=n-last,tot=n-t0-paused;
+    if(!slow&&q>30000){slow=true;genSlow()}
+    if((seen?q>75000:q>150000)||tot>330000){clearInterval(wd);DBG.log('sagan: AI:n svarade inte i tid (tyst '+Math.round(q/1000)+' s, totalt '+Math.round(tot/1000)+' s, '+txt.length+' tecken text)');stallNo({code:'stall'});try{ctl.abort()}catch(e){}}},1000);
+  GEN.easy=()=>{clearInterval(wd);DBG.log('sagan: valde enklare saga efter '+DBG.since('gen'));stallNo({code:'stall',easy:true});try{ctl.abort()}catch(e){}};
   const ask=(pr,opts)=>Promise.race([smp.json(pr,opts),guard]);
   try{
-    const opts={modelTier:'default',cache:false,signal:ctl.signal,onText:({text})=>{last=Date.now();seen=true;progText(text)}};
+    const opts={modelTier:'default',cache:false,signal:ctl.signal,onAlive:alive,
+      onPause:on=>{if(on){if(!pausedAt){pausedAt=Date.now();DBG.log('sagan: väntar på inklistrat svar')}}else if(pausedAt){paused+=Date.now()-pausedAt;pausedAt=0;alive()}},
+      onText:({text})=>{alive();if(/[{\[]/.test(text)){if(!seen)DBG.log('sagan: första text efter '+DBG.since('gen'));seen=true;txt=text;progText(text);if(slow){slow=false;const sb=$('#genSlow');if(sb)sb.remove()}}}};
     let st=normalize(await ask(buildPrompt(c),opts),c);
+    DBG.log('sagan: svar efter '+DBG.since('gen')+', '+st.pages.length+'/'+c.pages+' sidor, '+txt.length+' tecken');
     if(st.pages.length<Math.max(2,c.pages-1)){DBG.log('sagan blev för kort ('+st.pages.length+'/'+c.pages+'), försöker igen');progStart(c,true);
       try{const st2=normalize(await ask(buildPrompt(c)+`\n\nVIKTIGT: Förra försöket blev för kort. Skriv ALLA ${c.pages} sidorna, hela vägen till slutet.`,opts),c);if(st2.pages.length>st.pages.length)st=st2}catch(e){if(e&&e.code==='cancelled')throw e}}
     clearInterval(wd);await progFinish();finishStory(st);
   }catch(e){
     clearInterval(wd);
-    if(e&&e.code==='stall'){if(S.view!=='gen')return;await progFinish();finishStory(offlineStory(c),'AI:n svarade inte i tid, så här kommer en enklare saga. Prova igen senare för en AI-saga.');return}
+    if(e&&e.code==='stall'){if(S.view!=='gen')return;
+      let part=null;try{if(txt&&window.SV_AI&&SV_AI.parse){const o=normalize(SV_AI.parse(txt),c);if(o.pages.length>=Math.max(2,c.pages-2))part=o}}catch(er){}
+      await progFinish();
+      if(part){DBG.log('sagan: använder det AI:n hann skriva ('+part.pages.length+' sidor)');finishStory(part);return}
+      finishStory(offlineStory(c),e.easy?'':'AI:n svarade inte i tid, så här kommer en enklare saga. Prova igen senare för en AI-saga.');return}
+    DBG.log('sagan: fel '+((e&&(e.code||e.message))||e)+' efter '+DBG.since('gen'));
     if(e&&e.code==='cancelled'){if(GEN.toHome){GEN.toHome=false;return}show('bygg');return}
     const code=e&&e.code;
     if(code==='no_provider'&&window.SV_AI){show('bygg');SV_AI.open(()=>startStory(o),'Välj vilken AI som ska skriva sagorna.');return}
@@ -2096,6 +2148,7 @@ function genError(msg,retry){
   $('#gRetry')&&($('#gRetry').onclick=()=>{$('#genR').innerHTML='';startStory(GEN.c)});
   $('#gOff').onclick=()=>finishStory(offlineStory(GEN.c),'Den här sagan skrevs utan AI.');
 }
+function genSlow(){const g=$('#genR .gen');if(!g||$('#genSlow'))return;DBG.log('sagan: långsam, 30 s utan text');const d=document.createElement('div');d.id='genSlow';d.className='genslow';d.innerHTML='<p class="mini">Det tar lite längre tid än vanligt. Du kan vänta, eller läsa en enklare saga direkt.</p><button class="btn" id="genEasy">Läs en enklare saga nu</button>';g.insertBefore(d,$('#gStop'));$('#genEasy').onclick=()=>{GEN.easy&&GEN.easy()}}
 function finishStory(st,note){clearInterval(GEN.timer);$('#genR').innerHTML='';if(note)st.note=note;openReader(st)}
 
 /* ============ språk ============ */
@@ -2205,7 +2258,7 @@ new MutationObserver(()=>requestAnimationFrame(fitSheet)).observe($('#modal'),{c
 addEventListener('resize',()=>requestAnimationFrame(fitSheet));
 addEventListener('resize',()=>{if(S.view==='read'&&!RD.busy)fitPage()});
 function updNav(){const n=nSheets();$('#rPrev').disabled=RD.i===0;$('#rNext').disabled=RD.i>=n-1;$('#rPg').textContent=RD.i===0?'Framsida':RD.i>=n-1?'Slut':`Sida ${RD.i} av ${n-2}`}
-const mobile=()=>matchMedia('(max-width:820px),(orientation:landscape) and (max-height:520px)').matches;
+const mobile=()=>matchMedia('(max-width:820px),(orientation:landscape) and (max-height:520px)').matches;function mobileLock(){return mobile()}
 function flip(dir){
   return new Promise(res=>{
     if(RD.busy){RD.queued=dir;return res(false)}
@@ -2354,7 +2407,7 @@ const Voice={on:false,ok:'speechSynthesis' in window,all:[],get list(){const re=
       setTimeout(()=>{if(!started&&!done&&!this.heard&&this.on&&gen===this.gen){this.mute=true;try{speechSynthesis.cancel()}catch(e){}this.status('Inget ljud? Stäng av ljudlöst läge och höj volymen.');done=true;setTimeout(go,est)}},3000);
     };
     next()})},
-  hl(part){reactTo(part);const ps=[...document.querySelectorAll('#pgR .txt p')];ps.forEach(p=>p.classList.remove('speaking'));const key=part.slice(0,18);const hit=ps.find(p=>p.textContent.includes(key));if(hit){hit.classList.add('speaking');hit.scrollIntoView({block:'nearest',behavior:reduce?'auto':'smooth'})}},
+  hl(part){reactTo(part);const ps=[...document.querySelectorAll('#pgR .txt p')];ps.forEach(p=>p.classList.remove('speaking'));const key=part.slice(0,18);const hit=ps.find(p=>p.textContent.includes(key));if(hit){hit.classList.add('speaking');boxTo(hit,$('#pgR'))}},
   stop(){if(typeof Rec!=='undefined')Rec.stop();if(!this.on&&!$('#rRead').classList.contains('on'))return;this.on=false;this.gen=(this.gen||0)+1;try{speechSynthesis.cancel()}catch(e){}Unlock.stop();Keep.stop();$('#rRead').classList.remove('on');$('#rRead').innerHTML=RB(false);$('#lisbar').hidden=true;$('#rPg').hidden=false;document.querySelectorAll('.speaking').forEach(p=>p.classList.remove('speaking'))}
 };
 Voice.load();
@@ -2555,7 +2608,7 @@ const LT={ac:null,
   t8(){Unlock.start();setTimeout(()=>{this.t1();setTimeout(()=>this.r(8,document.getElementById('lt-1').textContent),500)},300)},
   diag(){let all=0,sv=0;try{const v=speechSynthesis.getVoices();all=v.length;sv=v.filter(x=>/^sv/i.test(x.lang)).length}catch(e){}const os=(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0].replace(/_/g,'.');return `Talsyntes: ${'speechSynthesis' in window?'finns':'saknas'} · röster: ${all} (svenska: ${sv}) · ${os}`}
 };
-function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v48)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
+function soundTestHTML(){return `<button class="chipbtn" id="dbgOpen" style="align-self:flex-start">🩺 Felsökningslogg</button><details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v49)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
 
 /* ============ film export ============ */
 const FW=1080,FH=1350,IX=60,IY=60,IW=960,IH=720;
@@ -3083,10 +3136,11 @@ async function openStudioInner(st,at){
 }
 function closeStudio(){SW.phase=null;swPersist();swWake(false);stStop();liveRelease();BG.paused=false;try{localStorage.removeItem('sv:stuResume')}catch(e){}STU.state='idle';$('#modal').innerHTML='';if(S.view==='read'){renderSheet();updRecBtn()}}
 function showDiag(title,detail){
-  const log=DBG.get().join('\n');
-  $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="dgh"><div class="sheet"><h2 id="dgh">${esc(title)}</h2>${detail?`<p class="note">${esc(detail)}</p>`:''}<p class="mini">Texten nedan visar vad som hände.</p><pre class="dglog" id="dgLog">${esc(log)||'(tom logg)'}</pre><div class="row" style="justify-content:space-between"><button class="btn sec" id="dgClear">Rensa loggen</button><span class="row"><button class="btn sec" id="dgCopy">Kopiera</button><button class="btn" id="dgClose">Stäng</button></span></div></div></div>`;
+  const log=['Sagoverkstaden v49 · '+(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' · '+(window.DBGgeo?DBGgeo():''),...DBG.get().slice(-250)].join('\n');const inClaude=!window.SV_AI;
+  $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="dgh"><div class="sheet"><h2 id="dgh">${esc(title)}</h2>${detail?`<p class="note">${esc(detail)}</p>`:''}<p class="mini">${inClaude?'Loggen skickas automatiskt till Claude i bakgrunden. Den innehåller inga namn eller sagotexter.':'Tryck <b>Dela</b> och skicka loggen till Claude i chatten, så går det att se vad som gick långsamt eller fel. Den innehåller inga namn eller sagotexter.'}</p><pre class="dglog" id="dgLog">${esc(log)||'(tom logg)'}</pre><div class="row" style="justify-content:space-between"><button class="btn sec" id="dgClear">Rensa loggen</button><span class="row"><button class="btn sec" id="dgCopy">Kopiera</button>${navigator.share?'<button class="btn sec" id="dgShare">Dela</button>':''}<button class="btn" id="dgClose">Stäng</button></span></div></div></div>`;
   const m=$('#modal');m.onchange=null;
   m.onclick=e=>{const t=e.target;if(t.id==='dgClose'||t.classList.contains('mback')){m.innerHTML='';return}
+    if(t.id==='dgShare'){navigator.share({title:'Sagoverkstaden – felsökningslogg',text:$('#dgLog').textContent}).catch(()=>{});return}
     if(t.id==='dgClear'){DBG.clear();$('#dgLog').textContent='(tom logg)';return}
     if(t.id==='dgCopy'){const txt=$('#dgLog').textContent;const done=()=>toast('Kopierat');const sel=()=>{const r=document.createRange();r.selectNodeContents($('#dgLog'));const s2=getSelection();s2.removeAllRanges();s2.addRange(r);toast('Markerat – tryck Kopiera')};try{navigator.clipboard.writeText(txt).then(done,sel)}catch(er){sel()}}};
 }

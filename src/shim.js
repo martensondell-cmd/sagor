@@ -167,7 +167,7 @@ function repairJSON(s){let depth=[],inStr=false,esc=false,lastPageEnd=-1;
   if(lastPageEnd<0)throw new Error('ogiltig JSON');
   const o=JSON.parse(s.slice(0,lastPageEnd+1)+']}');o.truncated=true;return o}
 function waitNote(sec){const t='Gratis-AI:n har kö – fortsätter om '+sec+' sekunder …';const el=document.getElementById('gsub')||document.getElementById('aiProg');if(el)el.textContent=t;else if(window.toast)toast(t)}
-async function runEngine(k,input,opts){try{return await ENGINES[k].run(input,Object.assign({onWait:waitNote},opts),cfg())}
+async function runEngine(k,input,opts){const t=Date.now();opts.onAlive&&opts.onAlive();DBGlog('AI '+k+' startar');try{const r=await ENGINES[k].run(input,Object.assign({},opts,{onWait:s=>{waitNote(s);DBGlog('AI '+k+': kö, väntar '+s+' s');opts.onAlive&&opts.onAlive()}}),cfg());DBGlog('AI '+k+' klar efter '+Math.round((Date.now()-t)/1000)+' s, '+String(r||'').length+' tecken');return r}
   catch(e){if(e&&e.name==='AbortError')throw{code:'cancelled'};if(e&&e.code)throw e;throw{code:'tool_error',message:String(e&&e.message||e)}}}
 async function sample(input,opts){opts=opts||{};const ks=(await chain()).filter(k=>k!=='bridge');
   if(!ks.length)throw (cfg().engine||'none')==='none'?{code:'not_granted',message:'Ingen AI'}:{code:'bridge_plain',message:'Den här delen görs utan AI'};
@@ -179,8 +179,8 @@ sample.json=async(input,opts)=>{opts=opts||{};const ks=await chain();
   const ask=(typeof input==='string'?input:msgs(input).map(m=>m.content).join('\n\n'))+'\n\nSvara endast med giltig JSON, utan förklaringar och utan kodblock.';
   let last;
   for(const k of ks){
-    if(k==='bridge')return bridgeAsk(ask.replace(/\n\nSvara endast med giltig JSON[^\n]*$/,'')+BRIDGE_TAIL,parseJSON,last);
-    try{const t=await runEngine(k,ask,opts);try{return parseJSON(t)}catch(e){const t2=await runEngine(k,ask+'\n\nDitt förra svar var inte giltig JSON. Svara bara med JSON-objektet.',Object.assign({},opts,{onText:null}));return parseJSON(t2)}}
+    if(k==='bridge'){opts.onPause&&opts.onPause(true);try{return await bridgeAsk(ask.replace(/\n\nSvara endast med giltig JSON[^\n]*$/,'')+BRIDGE_TAIL,parseJSON,last)}finally{opts.onPause&&opts.onPause(false)}}
+    try{const t=await runEngine(k,ask,opts);try{return parseJSON(t)}catch(e){DBGlog('AI '+k+': svaret var inte giltig JSON, frågar igen');const t2=await runEngine(k,ask+'\n\nDitt förra svar var inte giltig JSON. Svara bara med JSON-objektet.',Object.assign({},opts,{onText:null}));return parseJSON(t2)}}
     catch(e){if(e&&e.code==='cancelled')throw e;last=e;DBGlog('AI '+k+' misslyckades: '+(e&&(e.code+' '+(e.message||'')).slice(0,120)))}}
   throw last||{code:'tool_error'}};
 function DBGlog(m){try{window.DBG&&DBG.log(m)}catch(e){}}
@@ -251,7 +251,7 @@ async function open(after,why){onDone=after||null;const c=cfg();const m=document
     </details>
     <p class="mini">Nycklarna sparas bara i den här webbläsaren och skickas direkt till respektive tjänst.</p>
     <p class="mini stmsg" id="aiProg" aria-live="polite"></p>
-    <div class="row" style="justify-content:flex-end"><button class="btn sec" id="aiTest">Testa</button><button class="btn" id="aiSave">${onDone?'Spara och skriv sagan':'Spara'}</button></div>
+    <div class="row" style="justify-content:space-between"><button class="chipbtn" id="dbgOpen">🩺 Felsökningslogg</button><span class="row"><button class="btn sec" id="aiTest">Testa</button><button class="btn" id="aiSave">${onDone?'Spara och skriv sagan':'Spara'}</button></span></div>
   </div></div>`;
   const read=()=>{const n=cfg();n.engine=(m.querySelector('[name=aieng]:checked')||{}).value||'none';['gemini','claude','openai','eleven'].forEach(k=>{const el=document.getElementById('k-'+k);if(el)n[k+'Key']=el.value.trim()});
     if(n.engine!=='auto'&&ENGINES[n.engine]&&ENGINES[n.engine].key&&!n[n.engine+'Key']){const el=document.getElementById('k-'+n.engine);if(el)el.focus();throw new Error('Skriv in nyckeln för '+ENGINES[n.engine].label+'.')}
@@ -296,7 +296,7 @@ function installGuide(force){
     if(t.id==='insAndroid'&&BIP){BIP.prompt();try{const r=await BIP.userChoice;if(r.outcome==='accepted'){localStorage.setItem('sv:installSeen','1');ov.remove()}}catch(er){}}};
 }
 document.addEventListener('DOMContentLoaded',()=>setTimeout(()=>installGuide(false),900));
-window.SV_AI={open,installGuide,localOnly:()=>(cfg().engine||'none')==='none',elFile:async id=>{const j=EL_JOBS[id];return new File([j.blob],'berattarrost.mp3',{type:'audio/mpeg'})},elVoices,pickEngine,ENGINES,kv};
+window.SV_AI={parse:parseJSON,open,installGuide,localOnly:()=>(cfg().engine||'none')==='none',elFile:async id=>{const j=EL_JOBS[id];return new File([j.blob],'berattarrost.mp3',{type:'audio/mpeg'})},elVoices,pickEngine,ENGINES,kv};
 document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('aiBtn');if(b){b.hidden=false;b.onclick=()=>{if(typeof KID!=='undefined'&&KID.on)KID.gate(()=>open());else open()}}
   const st=document.createElement('style');st.textContent=`.aiopts{display:flex;flex-direction:column;gap:6px}
 .aiopt{display:flex;gap:10px;align-items:flex-start;border:2.5px solid var(--edge);border-radius:14px;padding:8px 10px;cursor:pointer;background:#fff}

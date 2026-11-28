@@ -3,7 +3,7 @@
 import os, sys, json
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'dist'); os.makedirs(os.path.join(OUT, 'app'), exist_ok=True)
-SW_VERSION = 'sagor-v26'
+SW_VERSION = 'sagor-v27'
 app = open(os.path.join(HERE, 'sagoverkstaden.html'), encoding='utf-8').read()
 shim = open(os.path.join(HERE, 'shim.js'), encoding='utf-8').read()
 REPL = [
@@ -11,7 +11,6 @@ REPL = [
     ('Claude fick inte skriva den här gången', 'AI:n fick inte skriva den här gången'),
     ('Claude behöver vila en liten stund', 'AI-tjänsten behöver vila en liten stund'),
     ('Claude skriver om sagan.', 'AI:n skriver om sagan.'),
-    ('Skicka gärna texten nedan till Claude, så går det att se exakt vad som hände.', 'Texten nedan visar vad som hände.'),
 ]
 for a, b in REPL:
     if a not in app: sys.exit('saknas: ' + a)
