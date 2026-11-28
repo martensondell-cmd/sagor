@@ -112,13 +112,16 @@ const ENGINES={
       for await(const x of ch){const d=x.choices&&x.choices[0]&&x.choices[0].delta&&x.choices[0].delta.content;if(d){all+=d;o.onText&&o.onText({text:all})}}return all}}
 };
 /* vilka motorer som provas, i ordning; 'bridge' sist som reserv */
+const IOS=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+/* lokala AI-modeller ryms inte i en iPhone: där används gratis-AI:n i stället. Lokala motorer får gratis-AI som reserv. */
 async function chain(){const c=cfg();const want=c.engine||'none';
   if(want==='none')return[];
   if(want==='bridge')return['bridge'];
-  if(want!=='auto'){const e=ENGINES[want];if(!e)return[];if(e.key&&!c[want+'Key'])return[];return want==='free'?['free','bridge']:[want]}
+  if(IOS&&(want==='webllm'||want==='builtin')){if(!chain.told){chain.told=1;DBGlog('AI '+want+' fungerar inte på iPhone – gratis-AI skriver i stället')}return['free']}
+  if(want!=='auto'){const e=ENGINES[want];if(!e)return[];if(e.key&&!c[want+'Key'])return[];return want==='free'?['free','bridge']:(want==='webllm'||want==='builtin')?[want,'free']:[want]}
   const out=[];for(const k of['gemini','claude','openai'])if(c[k+'Key'])out.push(k);
   if(await ENGINES.builtin.status()==='available')out.push('builtin');
-  if(c.webllmReady&&navigator.gpu)out.push('webllm');
+  if(c.webllmReady&&navigator.gpu&&!IOS)out.push('webllm');
   out.push('free','bridge');return out}
 async function pickEngine(){return(await chain())[0]||null}
 /* ---------- din egen AI-app: frågan kopieras dit, svaret klistras in här ---------- */
@@ -225,7 +228,7 @@ async function importAll(file){const j=JSON.parse(await file.text());if(j.app!==
   for(const it of j.items){if(it.blob!=null){const bin=atob(it.blob);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);await kv.set(it.k,new Blob([u],{type:it.type}))}else await kv.set(it.k,it.v)}
   for(const k in(j.ls||{}))try{localStorage.setItem(k,j.ls[k])}catch(e){}}
 let onDone=null;
-async function open(after,why){onDone=after||null;const c=cfg();const m=document.getElementById('modal');
+async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine==='webllm'||c.engine==='builtin')){c.engine='free';saveCfg(c);c=cfg()}const m=document.getElementById('modal');
   const bi=await ENGINES.builtin.status(),wg=await ENGINES.webllm.status();
   const stTxt={available:'finns på datorn',downloadable:'kan laddas ner (gratis)',downloading:'laddas ner …',unavailable:'stöds inte här',saknas:'finns inte i den här webbläsaren',tillgänglig:c.webllmReady?'nedladdad':'kan laddas ner (gratis)'};
   const opt=(k,label,extra)=>`<label class="aiopt ${c.engine===k||(!c.engine&&k==='none')?'on':''}"><input type="radio" name="aieng" value="${k}" ${c.engine===k||(!c.engine&&k==='none')?'checked':''}><span><b>${label}</b>${extra?`<small>${extra}</small>`:''}</span></label>`;
@@ -240,8 +243,8 @@ async function open(after,why){onDone=after||null;const c=cfg();const m=document
       ${opt('gemini','Google Gemini – gratis nyckel','Skrivs direkt i appen utan klipp och klistra. Nyckeln är gratis med ett Google-konto.')}${keyRow('gemini','Gemini-nyckel (AIza…)')}
       ${opt('claude','Claude (Anthropic)',ENGINES.claude.note)}${keyRow('claude','Anthropic-nyckel (sk-ant-…)')}
       ${opt('openai','ChatGPT (OpenAI)',ENGINES.openai.note)}${keyRow('openai','OpenAI-nyckel (sk-…)')}
-      ${opt('builtin','Inbyggd AI i Chrome/Edge','Lokalt och gratis – '+(stTxt[bi]||bi)+'. Svenska stöds ännu inte officiellt.')}
-      ${opt('webllm','Lokal AI-modell i webbläsaren','Lokalt och gratis – '+(stTxt[wg]||wg)+'. Stor nedladdning första gången.')}
+      ${IOS?'':opt('builtin','Inbyggd AI i Chrome/Edge','Lokalt och gratis – '+(stTxt[bi]||bi)+'. Svenska stöds ännu inte officiellt.')}
+      ${IOS?'':opt('webllm','Lokal AI-modell i webbläsaren','Lokalt och gratis – '+(stTxt[wg]||wg)+'. Stor nedladdning första gången.')}
 
     </div>
 
