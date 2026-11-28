@@ -608,7 +608,14 @@ body.kid #tiles .tile .tl{font-size:.8em}
 body.kid .tray .btn{font-size:1.2rem;padding:.55em 1.2em}
 .kidfin{text-align:center;align-items:stretch}.kidsel{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}.kidsel svg{width:44px;height:44px;filter:url(#crayon)}
 .klen{display:flex;gap:10px;justify-content:center}.klen .kbig{flex:1;min-width:0}
-body.kid #rVoice,body.kid #rLang,body.kid #rRec,body.kid #rFilm{display:none}
+#rVoice,#rLang,#rRec,#rFilm,#rFav{display:none!important}body.kid #rMore{display:none}
+.rbar #rRead{flex:0 1 auto;min-width:9em}.rbar{justify-content:space-between}
+.tray .nextbtn{display:flex;flex-direction:column;align-items:center;line-height:1.05;min-width:7.5em}
+.tray .nextbtn small{font-size:.7rem;font-weight:600;opacity:.75}
+.tray .trdone{min-height:44px;flex:none}
+@media (max-width:820px),(orientation:landscape) and (max-height:520px){.qhead .qnext{display:none}}
+.round.pulse{animation:pulse 1.2s ease-in-out infinite}
+.morelist{display:flex;flex-direction:column;gap:10px}.morelist .btn{justify-content:flex-start;text-align:left}
 body.kid .rbar .chipbtn.ib{padding:.5em .9em}body.kid .rbar .bi{width:28px;height:28px}
 body.kid #rRead{background:#ffd23f}
 body.kid .rnav .round{width:64px;height:64px}body.kid .rnav .round svg{width:32px;height:32px}
@@ -1053,6 +1060,7 @@ body.kid .kidhome{flex-wrap:nowrap;gap:10px}body.kid .kidhome .kbig{flex:1;min-w
         <button class="chipbtn ib" id="rVoice" aria-label="Byt röst"><svg class="bi" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M4 21q0-7 8-7t8 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="blab" id="rVoiceL">Röst</span></button>
         <button class="chipbtn ib" id="rRec" aria-label="Riktig berättarröst"><svg class="bi" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="blab">Inspelning</span></button>
         <button class="chipbtn ib" id="rFilm" aria-label="Spara som film"><svg class="bi" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16 10l5-3v10l-5-3z" fill="currentColor"/></svg><span class="blab">Film</span></button>
+        <button class="chipbtn ib" id="rMore" aria-label="Mer"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.2" fill="currentColor"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><circle cx="19" cy="12" r="2.2" fill="currentColor"/></svg><span class="blab">Mer</span></button>
         <button class="round heart" id="rFav" aria-label="Spara som favorit" style="width:44px;height:44px"><svg viewBox="0 0 30 30"><path d="M15 26C5 19 2 14 4 9c2-5 8-6 11-1 3-5 9-4 11 1 2 5-1 10-11 17z" stroke="#2f2640" stroke-width="2.6" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="book" id="book">
@@ -1086,7 +1094,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)))});
 addEventListener('pagehide',()=>DBG.log('sidan stängs/laddas om'));
 document.addEventListener('visibilitychange',()=>DBG.log('synlighet: '+document.visibilityState));
-DBG.log('start v47 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
+DBG.log('start v48 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1730,9 +1738,8 @@ function renderBuild(){
   const rb=$('#ribbons');
   rb.innerHTML=CATS.map(c=>{const n=S.sel.filter(k=>I[k].cat===c.id).length;return `<button class="rib" role="tab" aria-selected="${S.cat===c.id}" data-cat="${c.id}" style="background:${c.c}"><span class="remo" aria-hidden="true">${CAT_EMO[c.id]||''}</span><span class="rtx">${c.rib}</span>${n?`<span class="n">${n}</span>`:''}</button>`}).join('');
   const cat=CATS.find(c=>c.id===S.cat);
-  $('#qtitle').textContent=cat.q;$('#qhint').textContent='Tryck på en bild';
-  const ci=CATS.indexOf(cat),nx=CATS[(ci+1)%CATS.length];const qn=$('#qnext');qn.textContent=ci<CATS.length-1?`${nx.rib} →`:'Till början ↺';qn.dataset.cat=nx.id;
-  if(!LS.get('coachBuild',false)&&!S.sel.length)$('#qhint').innerHTML='<b>Tryck på bilder du gillar.</b> Byt fråga med flikarna eller pilen.';
+  $('#qtitle').textContent=cat.q;$('#qhint').innerHTML=`Steg ${CATS.indexOf(cat)+1} av ${CATS.length} · tryck på en bild, sen på <b>Nästa</b>`;
+  const ci=CATS.indexOf(cat),nx=CATS[(ci+1)%CATS.length];const qn=$('#qnext');qn.textContent=ci<CATS.length-1?`Nästa: ${nx.rib} →`:'Till början ↺';qn.dataset.cat=nx.id;
   $('#tiles').innerHTML=catKeys(cat.id).map(k=>`<button class="tile" data-k="${k}" aria-pressed="${S.sel.includes(k)}">${ic(k,'')}<span class="tl">${esc(I[k].label)}</span></button>`).join('');
   renderRecipe();fitTiles();
 }
@@ -1758,13 +1765,17 @@ function toggleSel(k){
 }
 function inStoryHTML(){if(!S.kids.length)return'';return `<div><div class="lbl">Vilka barn är med i sagan?</div><div class="kidchips">${S.kids.map(k=>`<button class="kc kcav" data-instory="${k.id}" aria-pressed="${S.inStory.includes(k.id)}" style="--kc:${kidCol(k.id)}">${ic(kidKey(k.id),'')}${esc(k.name)}</button>`).join('')}</div><p class="mini">Barnen blir egna figurer i sagan och räknas inte in bland de 20 bilderna.</p></div>`}
 function listenKids(){return S.kids.filter(k=>S.listen.includes(k.id))}
+/* mobilens enda framåtknapp: Nästa steg, och i sista steget Skriv sagan */
+function trayGo(ok,n){const ci=CATS.findIndex(c=>c.id===S.cat),last=ci>=CATS.length-1,picked=S.sel.some(k=>I[k]&&I[k].cat===S.cat);
+  if(last)return `${ok?'':`<span class="count">Välj ${3-n} till</span>`}<button class="btn go nextbtn${ok?' pulse':''}" id="doneBtn2" ${ok?'':'disabled'}><span class="nb">✨ Skriv sagan</span></button>`;
+  return `${ok?'<button class="chipbtn trdone" id="doneBtn2">Klar</button>':''}<button class="btn go nextbtn${picked?' pulse':''}" id="trNext"><span class="nb">Nästa →</span><small>${esc(CATS[ci+1].rib)}</small></button>`}
 function renderRecipe(){
   const n=S.sel.length,ok=n>=3;
   const slots=Array.from({length:Math.max(10,Math.min(MAXSEL,Math.ceil((S.sel.length+1)/5)*5))},(_,i)=>{const k=S.sel[i];return k?`<button class="slot full" data-rm="${k}" aria-label="Ta bort ${esc(I[k].label)}" title="${esc(I[k].label)}">${ic(k,'')}</button>`:`<span class="slot"></span>`}).join('');
   const kids=S.kids.length?`<div class="kidchips">${S.kids.map(k=>`<button class="kc" data-listen="${k.id}" aria-pressed="${S.listen.includes(k.id)}" style="--kc:${kidCol(k.id)}">${esc(k.name)}, ${k.age} år</button>`).join('')}</div>`
     :`<div class="row"><label for="ageSel" class="mini">Lyssnarens ålder</label><select id="ageSel">${Array.from({length:12},(_,i)=>`<option ${S.age===i+1?'selected':''}>${i+1}</option>`).join('')}</select></div><p class="mini">Tips: lägg in barnen under <button class="link" data-go="barnen">Barnen</button> så kommer sagorna ihåg dem.</p>`;
   $('#recipe').innerHTML=`<div><h2>Din saga</h2><div class="count">${n} av ${MAXSEL} bilder${n<3?` · välj minst ${3-n} till`:''}</div></div><div class="slots">${slots}</div><div><div class="lbl">Vem lyssnar i kväll?</div>${kids}</div>${inStoryHTML()}<button class="btn go" id="doneBtn" ${ok?'':'disabled'}>Klar – nästan dags för saga</button>${n?`<button class="link" id="clearSel">Börja om</button>`:''}`;
-  $('#tray').innerHTML=`<div class="ics">${S.sel.map(k=>`<span data-rm="${k}" role="button" aria-label="Ta bort ${esc(I[k].label)}">${ic(k,'')}</span>`).join('')||'<span class="mini"><b>Steg 1 av 2:</b> välj 3–20 bilder</span>'}</div>${ok?'':`<span class="count">${n?'Minst '+(3-n)+' till':''}</span>`}<button class="chipbtn tktray" data-talk="1" aria-label="Berätta med rösten">🎤</button><button class="btn go" id="doneBtn2" ${ok?'':'disabled'}>Nästa →</button>`;
+  $('#tray').innerHTML=`<div class="ics">${S.sel.map(k=>`<span data-rm="${k}" role="button" aria-label="Ta bort ${esc(I[k].label)}">${ic(k,'')}</span>`).join('')||(CATS.findIndex(c=>c.id===S.cat)>=CATS.length-1?'':'<span class="mini">Tryck på bilder du gillar</span>')}</div>${trayGo(ok,n)}`;
 }
 $('#recipe').addEventListener('click',e=>{
   const rm=e.target.closest('[data-rm]');if(rm)return toggleSel(rm.dataset.rm);
@@ -1774,7 +1785,8 @@ $('#recipe').addEventListener('click',e=>{
   if(e.target.id==='clearSel'){S.sel=[];renderBuild()}
 });
 $('#recipe').addEventListener('change',e=>{if(e.target.id==='ageSel')S.age=+e.target.value});
-$('#tray').addEventListener('click',e=>{if(e.target.id==='doneBtn2'){openFinish();return}const rm=e.target.closest('[data-rm]');if(rm)toggleSel(rm.dataset.rm)});
+$('#tray').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.id==='doneBtn2'){openFinish();return}
+  if(b&&b.id==='trNext'){const ci=CATS.findIndex(c=>c.id===S.cat);S.cat=CATS[Math.min(ci+1,CATS.length-1)].id;renderBuild();const r=document.querySelector(`.rib[data-cat="${S.cat}"]`);if(r)r.scrollIntoView({inline:'center',block:'nearest'});$('#tiles').scrollTop=0;return}const rm=e.target.closest('[data-rm]');if(rm)toggleSel(rm.dataset.rm)});
 
 /* ============ barnläge / vuxenläge ============ */
 
@@ -2145,7 +2157,7 @@ function openReader(st,noAuto){
   renderSheet();updFav();updVoiceBtn();updLangBtn();
   if(hasRec(st))Rec.prep(st);
   if(!noAuto&&LS.get('autoRead',true)){if(prefRec(st))autoRead();else{if(PIPER.fits(curP()))piperUnlock();setTimeout(autoRead,450)}}
-  else if(!LS.get('coachRead',false)){LS.set('coachRead',true);setTimeout(()=>toast('Bläddra med pilen ▶ – eller tryck Läs upp så läses sagan högt.'),700)}
+  else if(!LS.get('coachRead',false)){LS.set('coachRead',true);$('#rNext').classList.add('pulse');setTimeout(()=>$('#rNext').classList.remove('pulse'),6000)}
 }
 const nSheets=()=>RD.st.pages.length+2;
 function sheetHTML(i){
@@ -2166,10 +2178,9 @@ function endHTML(){
     ${(st.next||[]).length?`<div class="nexts">${st.next.map((t,i)=>`<button data-act="next" data-i="${i}"><b>${i+1}</b>${esc(t)}</button>`).join('')}</div>`:''}
     <div class="kidend-btns"><button class="kbig" data-act="reread"><span>🔁</span>Igen</button>${st.example?'':`<button class="kbig ${saved?'on':''}" data-act="fav"><span>${saved?'💖':'🤍'}</span>${saved?'Sparad':'Spara'}</button>`}<button class="kbig" data-go="bygg"><span>✨</span>Ny saga</button></div></div>`;
   const tagUI=S.kids.length?`<div><div class="lbl">Vems favorit är den?</div><div class="kidchips">${S.kids.map(k=>`<button class="kc" data-act="tag" data-kid="${k.id}" aria-pressed="${RD.tags.includes(k.id)}" style="--kc:${kidCol(k.id)}">${esc(k.name)}</button>`).join('')}</div></div>`:'';
-  const favUI=st.example?'':`<div style="display:flex;flex-direction:column;gap:12px">${tagUI}<div><button class="btn ${saved?'sec':''}" data-act="fav">${saved?'Sparad i bokhyllan ✓':'Spara som favorit'}</button></div>${saved?'<p class="mini">Sparad precis som den är. Ni kan läsa den igen från bokhyllan.</p>':''}</div>`;
+  const favUI=st.example?'':`<div style="display:flex;flex-direction:column;gap:12px">${saved?tagUI:''}<div><button class="btn ${saved?'sec':''}" data-act="fav">${saved?'Sparad i bokhyllan ✓':'Spara som favorit'}</button></div>${saved?'<p class="mini">Sparad precis som den är. Ni kan läsa den igen från bokhyllan.</p>':''}</div>`;
   const nx=(st.next||[]).length?`<div><div class="lbl">Hur ska det fortsätta?</div><div class="nexts">${st.next.map((t,i)=>`<button data-act="next" data-i="${i}"><b>${i+1}</b>${esc(t)}</button>`).join('')}<button data-act="final"><b>★</b>Avsluta äventyret med ett lyckligt slut</button></div></div>`:'';
-  return `<div class="endp"><h2>${esc(endLine(st))}</h2>${favUI}${nx}<div class="lbl" style="margin:0">Vad vill ni göra nu?</div><div class="row"><button class="btn sec" data-act="reread">↺ Läs igen</button><button class="btn" data-go="bygg">✨ Ny saga</button>${st.example?'':'<button class="btn sec" data-act="again">Samma bilder, ny saga</button>'}</div>
-  ${st.example?'':`<div class="row endmore"><button class="chipbtn" data-act="own">🎙 ${hasOwn(st)?'Din inspelning':'Spela in själv'}</button><button class="chipbtn" data-act="rec">🗣 ${st.audio?'Inspelningen':'Riktig berättarröst'}</button><button class="chipbtn" data-act="film">🎬 Film</button></div>`}</div>`;
+  return `<div class="endp"><h2>${esc(endLine(st))}</h2>${favUI}${nx}<div class="lbl" style="margin:0">Vad vill ni göra nu?</div><div class="row"><button class="btn sec" data-act="reread">↺ Läs igen</button><button class="btn" data-go="bygg">✨ Ny saga</button></div></div>`;
 }
 function renderSheet(){const h=sheetHTML(RD.i);$('#pgL').innerHTML=h.L;$('#pgR').innerHTML=h.R;$('#pgR').scrollTop=0;fitPage();updNav()}
 const fitOn=()=>mobile()||matchMedia('(orientation:landscape) and (max-height:520px)').matches;
@@ -2241,6 +2252,12 @@ function saveFav(on){
 function updRecBtn(){const b=$('#rRec');if(b){b.hidden=!!RD.st.example;b.classList.toggle('has',hasRec(RD.st))}}
 function updFav(){updRecBtn();const on=isSaved(RD.st);$('#rFav').classList.toggle('on',on);$('#rFav').setAttribute('aria-label',on?'Ta bort ur bokhyllan':'Spara som favorit');$('#rFav').hidden=!!RD.st.example}
 $('#rFav').onclick=()=>saveFav(!isSaved(RD.st));
+/* allt utöver Läs upp ligger under Mer, så att läsningen bara har två knappar */
+$('#rMore').onclick=()=>{Voice.stop();const st=RD.st,sv=isSaved(st);
+  const it=[[!st.example,'fav',sv?'💖 Sparad i bokhyllan':'🤍 Spara som favorit'],[true,'voice','🗣 Röst: '+esc(curP().label)],[true,'lang','🌍 Språk'],[!st.example,'rec','🎙 Inspelning'],[!st.example,'film','🎬 Spara som film']].filter(x=>x[0]);
+  $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-label="Mer"><div class="sheet"><h2>Mer</h2><div class="morelist">${it.map(x=>`<button class="btn sec" data-more="${x[1]}">${x[2]}</button>`).join('')}</div><button class="btn" id="moreClose">Stäng</button></div></div>`;
+  const m=$('#modal');m.onchange=null;m.onclick=e=>{if(e.target.classList.contains('mback')||e.target.id==='moreClose'){m.innerHTML='';return}
+    const b=e.target.closest('[data-more]');if(!b)return;m.innerHTML='';({fav:'#rFav',voice:'#rVoice',lang:'#rLang',rec:'#rRec',film:'#rFilm'})[b.dataset.more]&&$(({fav:'#rFav',voice:'#rVoice',lang:'#rLang',rec:'#rRec',film:'#rFilm'})[b.dataset.more]).click()}};
 
 function reactTo(part){const st=RD.st;if(!st||!part)return;const low=part.toLowerCase();
   document.querySelectorAll('#pgL [data-k]').forEach(g=>{const k=g.dataset.k;const nm=[st.names&&st.names[k],I[k]&&I[k].n,I[k]&&I[k].label].filter(Boolean).map(x=>x.toLowerCase().slice(0,Math.max(3,x.length-2)));if(nm.some(n=>low.includes(n))){const a=g.querySelector('.a');if(!a)return;a.classList.remove('talk');void a.getBoundingClientRect();a.classList.add('talk');setTimeout(()=>a.classList.remove('talk'),1400)}});
@@ -2526,7 +2543,7 @@ const LT={ac:null,
   t8(){Unlock.start();setTimeout(()=>{this.t1();setTimeout(()=>this.r(8,document.getElementById('lt-1').textContent),500)},300)},
   diag(){let all=0,sv=0;try{const v=speechSynthesis.getVoices();all=v.length;sv=v.filter(x=>/^sv/i.test(x.lang)).length}catch(e){}const os=(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0].replace(/_/g,'.');return `Talsyntes: ${'speechSynthesis' in window?'finns':'saknas'} · röster: ${all} (svenska: ${sv}) · ${os}`}
 };
-function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v47)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
+function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v48)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
 
 /* ============ film export ============ */
 const FW=1080,FH=1350,IX=60,IY=60,IW=960,IH=720;
