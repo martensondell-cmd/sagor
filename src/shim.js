@@ -232,7 +232,7 @@ async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine=
   const bi=await ENGINES.builtin.status(),wg=await ENGINES.webllm.status();
   const stTxt={available:'finns på datorn',downloadable:'kan laddas ner (gratis)',downloading:'laddas ner …',unavailable:'stöds inte här',saknas:'finns inte i den här webbläsaren',tillgänglig:c.webllmReady?'nedladdad':'kan laddas ner (gratis)'};
   const opt=(k,label,extra)=>`<label class="aiopt ${c.engine===k||(!c.engine&&k==='none')?'on':''}"><input type="radio" name="aieng" value="${k}" ${c.engine===k||(!c.engine&&k==='none')?'checked':''}><span><b>${label}</b>${extra?`<small>${extra}</small>`:''}</span></label>`;
-  const keyRow=(k,ph)=>`<div class="aikey" data-for="${k}"><input type="password" id="k-${k}" value="${esc(c[k+'Key']||'')}" placeholder="${ph}" autocomplete="off" spellcheck="false"><a href="${ENGINES[k].keyUrl}" target="_blank" rel="noopener">Skaffa nyckel</a></div>`;
+  const keyRow=(k,ph)=>`<div class="aikey" data-for="${k}"><input type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" data-1p-ignore data-lpignore="true" data-form-type="other" class="keyin" id="k-${k}" name="sv-${k}-${Date.now()}" value="${esc(c[k+'Key']||'')}" placeholder="${ph}"><button type="button" class="chipbtn" data-paste="k-${k}">📋 Klistra in</button><a href="${ENGINES[k].keyUrl}" target="_blank" rel="noopener">Skaffa nyckel</a></div>`;
   m.innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="aih"><div class="sheet aisheet">
     <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2 id="aih">AI-inställningar</h2><p class="mini">${esc(why||'Välj vem som skriver och översätter sagorna.')}</p></div><span style="display:flex;gap:6px"><button class="chipbtn" id="aiSound">🔊 Ljud & röst</button><button class="chipbtn" id="aiClose">Stäng</button></span></div>
     <div class="aiopts">
@@ -249,7 +249,7 @@ async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine=
     </div>
 
     <details class="aimore"><summary>Riktiga berättarröster (ElevenLabs) och bokhyllan</summary>
-      <div class="aikey"><input type="password" id="k-eleven" value="${esc(c.elevenKey||'')}" placeholder="ElevenLabs-nyckel (valfritt)" autocomplete="off"><a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Skaffa nyckel</a></div>
+      <div class="aikey"><input type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" data-1p-ignore data-lpignore="true" data-form-type="other" class="keyin" id="k-eleven" name="sv-eleven-${Date.now()}" value="${esc(c.elevenKey||'')}" placeholder="ElevenLabs-nyckel (valfritt)"><button type="button" class="chipbtn" data-paste="k-eleven">📋 Klistra in</button><a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Skaffa nyckel</a></div>
       <div class="row"><button class="chipbtn" id="aiExport">Spara bokhyllan som fil</button><label class="chipbtn" style="position:relative;overflow:hidden">Läs in bokhylla<input type="file" id="aiImport" accept=".json,application/json" style="position:absolute;inset:0;opacity:0"></label></div>
     </details>
     <p class="mini">Nycklarna sparas bara i den här webbläsaren och skickas direkt till respektive tjänst.</p>
@@ -261,7 +261,12 @@ async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine=
     ['gemini','claude','openai'].forEach(k=>{if(n[k+'Key']!==c[k+'Key'])ENGINES[k]._m=null});saveCfg(n);return n};
   m.onchange=async e=>{if(e.target.name==='aieng'){m.querySelectorAll('.aiopt').forEach(l=>l.classList.toggle('on',l.contains(e.target)))}
     if(e.target.id==='aiImport'&&e.target.files[0]){const p=document.getElementById('aiProg');try{await importAll(e.target.files[0]);p.textContent='Bokhyllan är inläst. Sidan laddas om …';setTimeout(()=>location.reload(),900)}catch(er){p.textContent='Filen gick inte att läsa.'}}};
+  const cleanKey=v=>String(v||'').replace(/[\s"'”“`<>]/g,'').trim();
+  m.addEventListener('input',e=>{const el=e.target;if(el.classList&&el.classList.contains('keyin')){const v=cleanKey(el.value);if(v!==el.value)el.value=v}});
   m.onclick=async e=>{const t=e.target,p=document.getElementById('aiProg');
+    const pb=t.closest&&t.closest('[data-paste]');if(pb){const el=document.getElementById(pb.dataset.paste);
+      try{const v=cleanKey(await navigator.clipboard.readText());if(v){el.value=v;p.textContent='Nyckeln är inklistrad. Tryck Testa.';DBGlog('nyckel inklistrad ('+pb.dataset.paste+', '+v.length+' tecken)')}else p.textContent='Urklippet är tomt. Kopiera nyckeln först.'}
+      catch(er){el.focus();p.textContent='Håll fingret i rutan och välj Klistra in.';DBGlog('klistra in nekades: '+(er&&er.name))}return}
     if(t.id==='aiSound'){m.innerHTML='';onDone=null;try{openVoices()}catch(e){}return}
     if(t.id==='aiClose'||t.classList.contains('mback')){m.innerHTML='';onDone=null;return}
     if(t.id==='aiExport'){p.textContent='Sparar …';try{await exportAll();p.textContent='Klart.'}catch(er){p.textContent='Det gick inte att spara.'}return}
@@ -305,7 +310,7 @@ document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementByI
 .aiopt{display:flex;gap:10px;align-items:flex-start;border:2.5px solid var(--edge);border-radius:14px;padding:8px 10px;cursor:pointer;background:#fff}
 .aiopt.on{border-color:var(--ink);background:var(--pick-soft)}.aiopt input{margin-top:3px;width:18px;height:18px;accent-color:var(--cover)}
 .aiopt b{font-family:var(--f-display);display:block}.aiopt small{display:block;color:var(--ink-soft);font-size:.8rem;line-height:1.35}
-.aikey{display:none;gap:8px;align-items:center;margin:-2px 0 4px 30px}.aikey input{flex:1;min-width:0}.aikey a{font-size:.85rem;font-weight:700;color:var(--ink);white-space:nowrap}
+.aikey{display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 4px 30px}.aikey input{flex:1 1 100%;min-width:0;font-size:16px;-webkit-user-select:text;user-select:text;font-family:ui-monospace,Menlo,monospace}.aikey .chipbtn{flex:none}.aikey a{font-size:.85rem;font-weight:700;color:var(--ink);white-space:nowrap}
 .aiopt.on+.aikey,.aimore .aikey{display:flex}
 .svbridge{z-index:120}.insguide{z-index:130}
 .insteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;text-align:left;width:100%}
