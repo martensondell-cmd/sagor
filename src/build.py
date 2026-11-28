@@ -3,7 +3,7 @@
 import os, sys, json
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'dist'); os.makedirs(os.path.join(OUT, 'app'), exist_ok=True)
-SW_VERSION = 'sagor-v25'
+SW_VERSION = 'sagor-v26'
 app = open(os.path.join(HERE, 'sagoverkstaden.html'), encoding='utf-8').read()
 shim = open(os.path.join(HERE, 'shim.js'), encoding='utf-8').read()
 REPL = [
@@ -38,10 +38,10 @@ open(os.path.join(OUT, 'Sagoverkstaden.html'), 'w', encoding='utf-8').write(page
 open(os.path.join(OUT, 'app', 'index.html'), 'w', encoding='utf-8').write(page(True))
 open(os.path.join(OUT, 'app', 'sw.js'), 'w').write("""const C='%s';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png'])).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C&&k!=='sagor-asr-1'&&k!=='sagor-tts-1').map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C&&k!=='sagor-asr-1'&&k!=='sagor-tts-2').map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET')return;
   const own=u.origin===location.origin,font=/fonts\\.(googleapis|gstatic)\\.com$/.test(u.hostname);if(!own&&!font)return;
-  const big=own&&(u.pathname.includes('/asr/')?'sagor-asr-1':u.pathname.includes('/tts/')?'sagor-tts-1':'');
+  const big=own&&(u.pathname.includes('/asr/')?'sagor-asr-1':u.pathname.includes('/tts/')?'sagor-tts-2':'');
   if(big){e.respondWith(caches.open(big).then(c=>c.match(e.request).then(hit=>hit||fetch(e.request).then(r=>{if(r.ok)c.put(e.request,r.clone());return r}))));return}
   e.respondWith(fetch(e.request).then(r=>{if(r.ok){const cp=r.clone();caches.open(C).then(c=>c.put(e.request,cp))}return r}).catch(()=>caches.match(e.request).then(r=>r||caches.match('index.html'))))});
 """ % SW_VERSION)

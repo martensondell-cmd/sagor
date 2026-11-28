@@ -1098,7 +1098,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)))});
 addEventListener('pagehide',()=>DBG.log('sidan stängs/laddas om'));
 document.addEventListener('visibilitychange',()=>DBG.log('synlighet: '+document.visibilityState));
-DBG.log('start v46 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
+DBG.log('start v47 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]);
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1557,7 +1557,7 @@ const EXAMPLE={id:'exempel',example:true,title:'Draken som var rädd för mörkr
 /* ============ routing ============ */
 const VIEWS={home:'#v-home',bygg:'#v-build',gen:'#v-gen',read:'#v-read',hyllan:'#v-lib',barnen:'#v-kids'};
 function show(v,push=true){
-  if(v!=='read')Voice.stop();
+  if(v!=='read'){Voice.stop();try{if(!PIPER.recording)PIPER.free()}catch(e){}}
   S.view=v;for(const[k,sel]of Object.entries(VIEWS))$(sel).hidden=k!==v;document.body.classList.toggle('reading',v==='read');
   document.querySelectorAll('.nav .chipbtn').forEach(b=>b.setAttribute('aria-current',(b.dataset.go||(b.id==='homeBtn'?'home':''))===v?'page':'false'));
   if(push&&['home','bygg','hyllan','barnen'].includes(v)){try{history.replaceState(null,'',v==='home'?location.pathname+location.search:'#'+v)}catch(e){}}
@@ -1616,20 +1616,25 @@ function talkMatch(text){
 const ASR={model:'kb-whisper-base',dtype:{encoder_model:'q8',decoder_model_merged:'q4f16'},pipe:null,p:null,pct:0,
   base(){return 'https://martensondell-cmd.github.io/sagor/app/asr/'},
   canMic(){let framed=false;try{framed=window.self!==window.top}catch(e){framed=true}return !!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&(window.AudioContext||window.webkitAudioContext))&&!!window.SV_AI&&!framed},
-  load(onp){if(this.pipe)return Promise.resolve(this.pipe);if(this.p)return this.p;
+  /* modellen körs i en egen tråd (asr.worker.js) som stängs när Berätta är klart, annars ligger flera hundra MB kvar i telefonens minne */
+  w:null,P:{},n:0,ready:false,
+  worker(base){if(this.w)return this.w;const url=base+'asr.worker.js';let w=null;
+    try{if(new URL(base).origin===location.origin)w=new Worker(url,{type:'module'})}catch(e){w=null}
+    if(!w)w=new Worker(URL.createObjectURL(new Blob([`import ${JSON.stringify(url)};`],{type:'text/javascript'})),{type:'module'});
+    w.onmessage=e=>{const p=this.P[e.data.id];if(!p)return;if(e.data.progress){p.prog&&p.prog(e.data.progress);return}delete this.P[e.data.id];e.data.error?p.no(new Error(e.data.error)):p.ok(e.data)};
+    w.onerror=e=>{DBG.log('asr-tråd: '+(e&&e.message));const P=this.P;this.P={};Object.values(P).forEach(p=>p.no(new Error('asr-tråd')));this.free()};
+    return this.w=w},
+  call(base,msg,prog,tr){return new Promise((ok,no)=>{const id=++this.n;this.P[id]={ok,no,prog};this.worker(base).postMessage({...msg,id},tr||[])})},
+  free(){try{this.w&&this.w.terminate()}catch(e){}this.w=null;const P=this.P;this.P={};Object.values(P).forEach(p=>{try{p.no(new Error('stängd'))}catch(e){}});this.ready=false;this.p=null},
+  load(onp){if(this.ready)return Promise.resolve();if(this.p)return this.p;
     const base=window.ASR_BASE||this.base(),files={};
-    this.p=(async()=>{const T=await import(base+'transformers.min.js');
-      T.env.allowLocalModels=true;T.env.allowRemoteModels=false;T.env.localModelPath=base+'models/';T.env.useBrowserCache=true;
-      try{T.env.backends.onnx.wasm.wasmPaths=base;T.env.backends.onnx.wasm.numThreads=1;T.env.backends.onnx.wasm.proxy=false}catch(e){}
-      const pre=(async()=>{try{const r=await fetch(base+'ort-wasm-simd-threaded.jsep.wasm');const t=+r.headers.get('content-length')||21e6;const rd=r.body&&r.body.getReader();if(!rd){await r.arrayBuffer();return}let l=0;for(;;){const {done,value}=await rd.read();if(done)break;l+=value.length;files['ort.wasm']={l,t};let a=0,b=0;for(const f in files){a+=files[f].l;b+=files[f].t}this.pct=Math.min(99,Math.round(a/b*100));onp&&onp(this.pct)}}catch(e){}})();
+    const upd=()=>{let l=0,t=0;for(const f in files){l+=files[f].l;t+=files[f].t}this.pct=Math.min(99,Math.round(l/t*100));onp&&onp(this.pct)};
+    this.p=(async()=>{
+      const pre=(async()=>{try{const r=await fetch(base+'ort-wasm-simd-threaded.jsep.wasm');const t=+r.headers.get('content-length')||21e6;const rd=r.body&&r.body.getReader();if(!rd){await r.arrayBuffer();return}let l=0;for(;;){const {done,value}=await rd.read();if(done)break;l+=value.length;files['ort.wasm']={l,t};upd()}}catch(e){}})();
       files['ort.wasm']={l:0,t:21e6};
-      const opts=dt=>({dtype:dt,device:'wasm',progress_callback:x=>{
-        if(x&&x.file&&x.total){files[x.file]={l:x.loaded||0,t:x.total};let l=0,t=0;for(const f in files){l+=files[f].l;t+=files[f].t}this.pct=Math.min(99,Math.round(l/t*100));onp&&onp(this.pct)}
-        if(x&&x.status==='ready'){this.pct=100;onp&&onp(100)}}});
-      try{this.pipe=await T.pipeline('automatic-speech-recognition',window.ASR_MODEL||this.model,opts(window.ASR_DTYPE||this.dtype))}
-      catch(e){DBG.log('asr base: '+(e&&e.message));this.pipe=await T.pipeline('automatic-speech-recognition','kb-whisper-tiny',opts({encoder_model:'q8',decoder_model_merged:'fp16'}))}
-      await pre;this.pct=100;onp&&onp(100);return this.pipe})();
-    this.p.catch(e=>{DBG.log('asr load: '+(e&&e.message));this.p=null});return this.p},
+      await this.call(base,{type:'load',base,model:window.ASR_MODEL||this.model,dtype:window.ASR_DTYPE||this.dtype},x=>{files[x.file]={l:x.loaded,t:x.total};upd()});
+      await pre;this.ready=true;this.pct=100;onp&&onp(100)})();
+    const p=this.p;p.catch(e=>{DBG.log('asr load: '+(e&&e.message));if(this.p===p)this.p=null});return p},
   /* inspelning: rått ljud via Web Audio (fungerar i iPhone-appen på hemskärmen) */
   rec:null,
   start(cb){/* iPhone: ljudläget 'playback' (som uppläsningen använder) stänger av mikrofonen – byt till inspelningsläge */
@@ -1660,9 +1665,9 @@ const ASR={model:'kb-whisper-base',dtype:{encoder_model:'q8',decoder_model_merge
   async to16kHQ(x,sr){if(sr===16000)return x;try{const O=window.OfflineAudioContext||window.webkitOfflineAudioContext;const n=Math.ceil(x.length*16000/sr);const oc=new O(1,n,16000);const b=oc.createBuffer(1,x.length,sr);b.getChannelData(0).set(x);const src=oc.createBufferSource();src.buffer=b;src.connect(oc.destination);src.start();const r=await oc.startRendering();return r.getChannelData(0)}catch(e){return this.to16k(x,sr)}},
   to16k(x,sr){if(sr===16000)return x;const k=Math.max(1,Math.round(sr/16000));if(k>1){const z=new Float32Array(x.length);let a=0;for(let i=0;i<x.length;i++){a+=x[i];if(i>=k)a-=x[i-k];z[i]=a/Math.min(i+1,k)}x=z}const n=Math.floor(x.length*16000/sr),y=new Float32Array(n),r=sr/16000;for(let i=0;i<n;i++){const p=i*r,a=Math.floor(p),b=Math.min(a+1,x.length-1);y[i]=x[a]+(x[b]-x[a])*(p-a)}return y},
   JUNK:/(textning|undertext|svensktextning|tack för att (du|ni) (tittade|lyssnade)|prenumerera|www\.|\.nu\b|musik\]|\[musik)/i,
-  async text(audio,sr){const pipe=await this.load();let y=await this.to16kHQ(audio,sr);
+  async text(audio,sr){await this.load();let y=await this.to16kHQ(audio,sr);
     let pk=0;for(let i=0;i<y.length;i++)pk=Math.max(pk,Math.abs(y[i]));if(pk>0&&pk<.5){const g=Math.min(8,.7/pk);for(let i=0;i<y.length;i++)y[i]*=g}
-    const out=await pipe(y,{language:'swedish',task:'transcribe'});let t=String(out&&out.text||'').trim();
+    const base=window.ASR_BASE||this.base();y=new Float32Array(y);const out=await this.call(base,{type:'text',audio:y},null,[y.buffer]);let t=String(out&&out.text||'').trim();
     if(this.JUNK.test(t))t='';return t.replace(/\s+/g,' ')}};
 const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drake, en prinsessa eller din katt.'},{k:'var',t:'Var ska sagan hända?',hint:'I skogen, på månen eller hemma under sängen?'},{k:'vad',t:'Vad ska hända i sagan?',hint:'Berätta vad som händer – vad som helst!'}],
   i:0,ans:{},st:'idle',
@@ -1681,7 +1686,7 @@ const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drak
   say(t){const tp=curP();if(PIPER.fits(tp)&&PIPER.ready(tp.piper)&&LS.get('autoRead',true)){piperUnlock();PIPER.say(t,tp).catch(()=>{});return}
     try{if('speechSynthesis' in window&&LS.get('autoRead',true)){Unlock.start();speechSynthesis.cancel();const v=curP();Voice.say(Voice.utter(t,v))}}catch(e){}},
   ask(){this.say(this.q[this.i].t)},
-  prog(p){const el=$('#tkProg');if(!el)return;el.hidden=p>=100||ASR.pipe!=null;el.querySelector('i').style.width=p+'%';el.querySelector('span').textContent=`Öronen vaknar … ${p} %`},
+  prog(p){const el=$('#tkProg');if(!el)return;el.hidden=p>=100||ASR.ready;el.querySelector('i').style.width=p+'%';el.querySelector('span').textContent=`Öronen vaknar … ${p} %`},
   all(){return Object.values(this.ans).join('. ')},
   update(){const r=talkMatch(this.all());this.found=r.keys;this.kids=r.kids;this.name=r.name;
     const f=$('#tkFound');if(f)f.innerHTML=[...this.kids.map(id=>`<span class="tkic kidav" style="--kc:${kidCol(id)}">${ic(kidKey(id),'')}</span>`),...this.found.map(k=>`<span class="tkic">${ic(k,'')}</span>`),this.name&&!this.found.some(k=>I[k].cat==='hjalte')?`<span class="tkname">${esc(this.name)}</span>`:''].join('')||'<span class="mini">Bilderna jag hittar visas här.</span>';
@@ -1689,7 +1694,7 @@ const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drak
   micHTML(){const st=this.st;
     return `<button class="tkmic ${st}" id="tkMic" aria-label="${st==='rec'?'Sluta lyssna':'Tryck och prata'}" ${st==='think'?'disabled':''}><span class="tklvl" id="tkLvl"></span><span class="tkemo">${st==='think'?'💭':'🎤'}</span></button>
       <div class="tklab" id="tkLab">${st==='rec'?'Jag lyssnar … prata nu!':st==='think'?'Jag tänker …':this.err||'Tryck och prata'}</div>
-      <div class="tkprog" id="tkProg" ${ASR.pipe?'hidden':''}><i style="width:${ASR.pct}%"></i><span>Öronen vaknar … ${ASR.pct} %</span></div>`},
+      <div class="tkprog" id="tkProg" ${ASR.ready?'hidden':''}><i style="width:${ASR.pct}%"></i><span>Öronen vaknar … ${ASR.pct} %</span></div>`},
   render(){const q=this.q[this.i],last=this.i===this.q.length-1,a=this.ans[q.k]||'';
     $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="tkq"><div class="sheet talk">
       <button class="chipbtn tkx" id="tkClose" aria-label="Stäng">✕</button>
@@ -1709,7 +1714,7 @@ const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drak
       if(b.id==='tkBack'){this.i--;this.st='idle';this.err='';this.render();this.ask();return}
       if(b.id==='tkPick'){this.apply();this.close();show('bygg');toast(this.found.length?'Här är bilderna från din berättelse. Välj fler om du vill!':'Välj bilder till din saga!');return}
       if(b.id==='tkGo'){this.apply();this.close();show('bygg');if(S.sel.length>=3){KID.on?openFinishKid():openFinish()}else toast('Välj några bilder till, så blir sagan klar!');return}}},
-  close(){ASR.stop('stäng');$('#modal').innerHTML='';try{speechSynthesis.cancel()}catch(_){}},
+  close(){ASR.stop('stäng');ASR.free();$('#modal').innerHTML='';try{speechSynthesis.cancel()}catch(_){}},
   setMic(){const w=$('#tkMicW');if(w)w.innerHTML=this.micHTML()},
   listen(){const q=this.q[this.i],i0=this.i;try{speechSynthesis.cancel()}catch(e){}Unlock.stop();
     this.st='rec';this.err='';this.setMic();
@@ -1719,7 +1724,7 @@ const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drak
       stopped:async r=>{if(this.i!==i0||!$('#tkMicW'))return;
         if(!r.spoke||r.audio.length<r.sr*.4){this.st='idle';this.err='Jag hörde inget. Tryck och prata lite högre!';this.setMic();return}
         this.st='think';this.setMic();
-        let t='';try{t=await ASR.text(r.audio,r.sr)}catch(e){DBG.log('asr: '+(e&&e.message));this.st='idle';this.err='Öronen kunde inte vakna. Kolla internet första gången.';this.setMic();return}
+        let t='';try{t=await ASR.text(r.audio,r.sr)}catch(e){DBG.log('asr: '+(e&&e.message));if(!$('#tkMic'))return;this.st='idle';this.err='Öronen kunde inte vakna. Kolla internet första gången.';this.setMic();return}
         if(this.i!==i0)return;this.st='idle';
         if(!t){this.err='Jag hörde inte riktigt. Säg det en gång till!';this.setMic();return}
         this.ans[q.k]=t;this.render();this.say(pick(['Vad roligt!','Spännande!','Vilken bra idé!','Okej!']))}}).catch(()=>{})},
@@ -2019,6 +2024,7 @@ function offlineStory(c){
 
 let GEN={ctl:null,timer:null};
 async function startStory(o){
+  try{PIPER.free();ASR.free()}catch(e){}/* släpp röst och öron medan sagan skrivs, så att telefonen har minne över */
   const c=ctxFrom(o);GEN.c=c;
   applyWall(themeKey(c.themes));
   show('gen');
@@ -2030,13 +2036,19 @@ async function startStory(o){
   if(!smp){finishStory(offlineStory(c),'Den här sagan skrevs utan AI.');return}
   const ctl=new AbortController();GEN.ctl=ctl;
   progStart(c);
+  /* vakt: om AI:n slutar svara blir det en enklare saga i stället för en evig väntan */
+  let last=Date.now(),seen=false,stallNo;const t0=Date.now(),guard=new Promise((_,no)=>{stallNo=no});guard.catch(()=>{});
+  const wd=setInterval(()=>{const q=Date.now()-last;if((seen?q>45000:q>90000)||Date.now()-t0>240000){clearInterval(wd);DBG.log('sagan: AI:n svarade inte i tid');try{ctl.abort()}catch(e){}stallNo({code:'stall'})}},1000);
+  const ask=(pr,opts)=>Promise.race([smp.json(pr,opts),guard]);
   try{
-    const opts={modelTier:'default',cache:false,signal:ctl.signal,onText:({text})=>progText(text)};
-    let st=normalize(await smp.json(buildPrompt(c),opts),c);
+    const opts={modelTier:'default',cache:false,signal:ctl.signal,onText:({text})=>{last=Date.now();seen=true;progText(text)}};
+    let st=normalize(await ask(buildPrompt(c),opts),c);
     if(st.pages.length<Math.max(2,c.pages-1)){DBG.log('sagan blev för kort ('+st.pages.length+'/'+c.pages+'), försöker igen');progStart(c,true);
-      try{const st2=normalize(await smp.json(buildPrompt(c)+`\n\nVIKTIGT: Förra försöket blev för kort. Skriv ALLA ${c.pages} sidorna, hela vägen till slutet.`,opts),c);if(st2.pages.length>st.pages.length)st=st2}catch(e){if(e&&e.code==='cancelled')throw e}}
-    await progFinish();finishStory(st);
+      try{const st2=normalize(await ask(buildPrompt(c)+`\n\nVIKTIGT: Förra försöket blev för kort. Skriv ALLA ${c.pages} sidorna, hela vägen till slutet.`,opts),c);if(st2.pages.length>st.pages.length)st=st2}catch(e){if(e&&e.code==='cancelled')throw e}}
+    clearInterval(wd);await progFinish();finishStory(st);
   }catch(e){
+    clearInterval(wd);
+    if(e&&e.code==='stall'){if(S.view!=='gen')return;await progFinish();finishStory(offlineStory(c),'AI:n svarade inte i tid, så här kommer en enklare saga. Prova igen senare för en AI-saga.');return}
     if(e&&e.code==='cancelled'){if(GEN.toHome){GEN.toHome=false;return}show('bygg');return}
     const code=e&&e.code;
     if(code==='no_provider'&&window.SV_AI){show('bygg');SV_AI.open(()=>startStory(o),'Välj vilken AI som ska skriva sagorna.');return}
@@ -2306,7 +2318,7 @@ const Voice={on:false,ok:'speechSynthesis' in window,all:[],get list(){const re=
     while(this.on&&gen===this.gen){
       await say(this.sheetText(RD.i),false,RD.i);
       if(!this.on||gen!==this.gen)break;
-      if(RD.i>=nSheets()-1){if(p.outro&&sv&&RD.st.ending!=='cliff')await say(p.outro,true,-1);if(pip)piperRecord(RD.st,p).catch(()=>{});if(gen===this.gen){this.stop();toast('Slut på sagan. God natt!')}break}
+      if(RD.i>=nSheets()-1){if(p.outro&&sv&&RD.st.ending!=='cliff')await say(p.outro,true,-1);if(pip){const st0=RD.st;piperRecord(st0,p).catch(()=>{}).finally(()=>{if(!Voice.on)PIPER.free()})}if(gen===this.gen){this.stop();toast('Slut på sagan. God natt!')}break}
       await new Promise(r=>setTimeout(r,700));if(!this.on||gen!==this.gen)break;
       await flip(1);await new Promise(r=>setTimeout(r,450));
     }
@@ -2348,12 +2360,17 @@ const PV=[
    intro:'Hello! Snuggle up, and I will read you a story.',outro:'The end. Sleep tight!'},
 ];
 const PVDEF='pv-alma';
-const curP=()=>PV.find(x=>x.k===S.voice)||curP();
+const curP=()=>PV.find(x=>x.k===S.voice)||VOICES.find(x=>x.k===S.voice)||VOICES[0];
 const PIPER={base:window.TTS_BASE||'https://martensondell-cmd.github.io/sagor/app/tts/',w:{},n:0,P:{},loaded:{},loading:{},pct:{},
   ok(){let framed=false;try{framed=window.self!==window.top}catch(e){framed=true}
-    return !!window.SV_AI&&!framed&&typeof Worker!=='undefined'&&typeof WebAssembly==='object'},
+    return !!window.SV_AI&&!framed&&typeof Worker!=='undefined'&&typeof WebAssembly==='object'&&!LS.get('pipOff',false)},
+  /* Minnesvakt: stängs sidan medan rösten arbetar (iPhone gör så när minnet tar slut) märks det vid nästa start,
+     och då läser telefonens röst i stället, så att appen inte fastnar i en omstartsloop. */
+  busy(on){try{if(on)LS.set('pipBusy',Date.now());else localStorage.removeItem('sv:pipBusy')}catch(e){}},
+  free(){Object.keys(this.w).forEach(k=>{try{this.w[k].terminate()}catch(e){}});
+    Object.keys(this.P).forEach(k=>{try{this.P[k].no(new Error('stängd'))}catch(e){}});this.w={};this.P={};this.loaded={};this.loading={};this.busy(false)},
   fits(p){return !!(p&&p.piper&&this.ok()&&curLang()===p.lang)},
-  worker(name){if(this.w[name])return this.w[name];const url=this.base+name+'.worker.js';let w;
+  worker(name){if(this.w[name])return this.w[name];this.busy(true);const url=this.base+name+'.worker.js';let w;
     try{w=new URL(this.base).origin===location.origin?new Worker(url):null}catch(e){w=null}
     if(!w){const src=`self.TTS_BASE=${JSON.stringify(this.base)};importScripts(${JSON.stringify(url)})`;w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})))}
     w.onmessage=e=>{const p=this.P[e.data.id];if(!p)return;if(e.data.progress!=null){p.prog&&p.prog(e.data.progress);return}delete this.P[e.data.id];e.data.error?p.no(new Error(e.data.error)):p.ok(e.data)};
@@ -2363,14 +2380,14 @@ const PIPER={base:window.TTS_BASE||'https://martensondell-cmd.github.io/sagor/ap
   load(id,onp){if(this.loaded[id])return Promise.resolve();if(this.loading[id])return this.loading[id];
     this.pct[id]=0;
     const p=this.loading[id]=Promise.all([this.call('phon',{text:'hej',voice:'sv'}),
-      this.call('gen',{type:'load',base:this.base+'v/'+id+'/'},x=>{this.pct[id]=Math.round(x*100);onp&&onp(this.pct[id])})])
+      this.call('gen',{type:'load',base:this.base+'q/'+id+'/'},x=>{this.pct[id]=Math.round(x*100);onp&&onp(this.pct[id])})])
       .then(()=>{this.loaded={[id]:true};this.pct[id]=100;onp&&onp(100);DBG.log('röst '+id+' redo')})
       .catch(e=>{DBG.log('röst '+id+': '+(e&&e.message));throw e}).finally(()=>{if(this.loading[id]===p)delete this.loading[id]});
     return p},
   ready(id){return !!this.loaded[id]},
   /* text → lista av meningar (fonem) */
   async phon(text,ev){const r=await this.call('phon',{text,voice:ev});return r.sentences||[]},
-  gen(id,ph,speed){return this.call('gen',{type:'gen',base:this.base+'v/'+id+'/',phonemes:[ph],speed:speed||1})},
+  gen(id,ph,speed){return this.call('gen',{type:'gen',base:this.base+'q/'+id+'/',phonemes:[ph],speed:speed||1})},
   wav(f32,sr,padMs){const pad=Math.round(sr*(padMs||0)/1000),i16=new Int16Array(f32.length+pad);for(let i=0;i<f32.length;i++){const v=Math.max(-1,Math.min(1,f32[i]*1.25));i16[i]=v*32767}return{i16,url:URL.createObjectURL(wavBlob(i16,sr))}},
   /* ett kort uttalande (förhandslyssning, ugglans frågor) */
   async say(text,p){const a=Rec.el();const ss=await this.phon(text,p.ev);const parts=[];for(const s of ss){const r=await this.gen(p.piper,s,p.speed);parts.push(r.samples)}
@@ -2404,7 +2421,8 @@ async function piperSheet(i,text,p,gen,nohl){
   return true;
 }
 /* Hela boken till en inspelning (utan att spela upp), eller av sidorna som redan lästs */
-async function piperRecord(st,p,onp){
+async function piperRecord(st,p,onp){PIPER.recording=(PIPER.recording||0)+1;try{return await piperRecord1(st,p,onp)}finally{PIPER.recording--}}
+async function piperRecord1(st,p,onp){
   await PIPER.load(p.piper,x=>onp&&onp(x*0.3,'Hämtar rösten'));
   const rec=precFor(st,p),n=st.pages.length+2,sr=22050;
   for(let i=0;i<n;i++){if(rec.sheets[i])continue;onp&&onp(30+70*i/n,'Läser in sida '+(i+1)+' av '+n);
@@ -2430,6 +2448,9 @@ async function piperSave(st,p){
   catch(e){DBG.log('piper spara: '+(e&&(e.code||e.message)));return false}
 }
 
+if(LS.get('pipBusy',0)&&!LS.get('pipOff',false)){LS.set('pipOff',true);DBG.log('röstmotorn stängdes mitt i arbetet – telefonens röst läser i stället');setTimeout(()=>toast('Telefonen orkade inte med Röstlabbets röst, så telefonens egen röst läser. Du kan prova igen under Röst.'),1500)}
+PIPER.busy(false);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)PIPER.busy(false);else if(Object.keys(PIPER.w).length)PIPER.busy(true)});
 if(PIPER.ok()&&!LS.get('rlMig',false)){LS.set('rlMig',true);S.voice=PVDEF;LS.set('voice',PVDEF)}
 /* Röstlabbets aktuella topplista: den dagliga röstspaningen skriver tts/voices.json när blindtestet ändras */
 if(PIPER.ok())fetch(PIPER.base+'voices.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!Array.isArray(j.voices))return;
@@ -2446,7 +2467,7 @@ function autoRead(){if(!RD.st||S.view!=='read')return;if(prefRec(RD.st))return R
   const g=Voice.gen;if(PIPER.fits(curP()))return;setTimeout(()=>{if(Voice.on&&Voice.gen===g&&!Voice.heard){Voice.stop();needTap()}},2600)}
 /* När en ny saga ska skrivas säger rösten något direkt i trycket. Då har iPhone fått ett riktigt
    tal startat av användaren, och uppläsningen får sedan starta av sig själv när sagan är klar. */
-function sayHello(){try{const hp=curP();if(PIPER.fits(hp)&&!Voice.on&&LS.get('autoRead',true)){piperUnlock();if(PIPER.ready(hp.piper)){PIPER.say(pick(['Nu hittar jag på en saga åt dig!','Vänta lite, nu skrivs sagan!','Spännande! Nu börjar jag skriva.']),hp).catch(()=>{});return}PIPER.load(hp.piper).catch(()=>{})}}catch(e){}
+function sayHello(){try{const hp=curP();if(PIPER.fits(hp)&&!Voice.on&&LS.get('autoRead',true)){piperUnlock();if(PIPER.ready(hp.piper)){PIPER.say(pick(['Nu hittar jag på en saga åt dig!','Vänta lite, nu skrivs sagan!','Spännande! Nu börjar jag skriva.']),hp).catch(()=>{});return}}}catch(e){}
   try{if(!('speechSynthesis' in window)||Voice.on||!LS.get('autoRead',true)||curLangOK()===false)return;
   Unlock.start();const v=curP();const u=Voice.utter(pick(['Nu hittar jag på en saga åt dig!','Vänta lite, nu skrivs sagan!','Spännande! Nu börjar jag skriva.']),v);Voice.say(u)}catch(e){}}
 function curLangOK(){return true}
@@ -2463,7 +2484,7 @@ function recToggleHTML(){const st=RD.st;if(!hasRec(st))return'';return `<label c
 
 function rlVoicesHTML(){const ok=PIPER.ok();
   return `<div class="rlbox"><div class="lbl" style="margin:0">Röstlabbets bästa röster ${ok?'':'<span class="pill">i appen</span>'}</div>
-  <p class="mini">Teamets Röstlabb testar gratis röster varje dag, och de här vann blindtestet. De körs i telefonen, kostar inget och fungerar utan internet när de är hämtade (första gången cirka 95 MB, sedan 63 MB per röst).</p>
+  <p class="mini">Teamets Röstlabb testar gratis röster varje dag, och de här vann blindtestet. De körs i telefonen, kostar inget och fungerar utan internet när de är hämtade (första gången cirka 50 MB, sedan 20 MB per röst).</p>${LS.get('pipOff',false)?'<p class="note">Telefonen orkade inte med rösten förra gången, så telefonens egen röst läser nu. Tryck på en röst nedan för att prova igen.</p>':''}
   <div class="rlv">${PV.map((v,i)=>`<button class="voice rl" data-v="${v.k}" aria-pressed="${S.voice===v.k}">${ic(v.icon,'')}<span><b>${esc(v.label)}</b><small>${esc(v.rl.plats)}</small><small>${esc(v.rl.kat)} · ${esc(v.rl.lic)}</small></span>${i===0?'<em>Bäst</em>':''}</button>`).join('')}</div></div>`}
 function openVoices(){
   const svList=Voice.list.length;
@@ -2473,7 +2494,7 @@ function openVoices(){
   m.onclick=e=>{
     if(e.target.classList.contains('mback')||e.target.id==='vBack'){m.innerHTML='';return}
     const b=e.target.closest('[data-v]');if(b){S.voice=b.dataset.v;LS.set('voice',S.voice);m.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));
-      const pv=PV.find(x=>x.k===S.voice);if(pv){try{speechSynthesis.cancel()}catch(er){}const st=$('#vTest');if(!PIPER.ok()){if(st)st.textContent='Röstlabbets röster finns i Sagoverkstaden-appen på hemskärmen. Här läser telefonens röst i stället.';return}
+      const pv=PV.find(x=>x.k===S.voice);if(pv){try{speechSynthesis.cancel()}catch(er){}const st=$('#vTest');if(LS.get('pipOff',false))try{localStorage.removeItem('sv:pipOff')}catch(er){}if(!PIPER.ok()){if(st)st.textContent='Röstlabbets röster finns i Sagoverkstaden-appen på hemskärmen. Här läser telefonens röst i stället.';return}
         if(curLang()!==pv.lang){if(st)st.textContent=pv.lang==='sv'?'Den här rösten läser svenska sagor. Byt språk på sagan till svenska.':'This voice reads stories in English. Switch the story language to English.';return}
         piperUnlock();if(st)st.textContent=PIPER.ready(pv.piper)?'Lyssna …':`Hämtar ${pv.label}s röst …`;
         PIPER.load(pv.piper,x=>{if(st&&x<100)st.textContent=`Hämtar ${pv.label}s röst … ${x} %`}).then(()=>PIPER.say(pv.intro,pv)).then(()=>{if(st)st.textContent='Rösten är hämtad och fungerar även utan internet.'}).catch(er=>{if(st)st.textContent='Rösten gick inte att hämta just nu. Kontrollera internet och försök igen.'});return}
@@ -2517,7 +2538,7 @@ const LT={ac:null,
   t8(){Unlock.start();setTimeout(()=>{this.t1();setTimeout(()=>this.r(8,document.getElementById('lt-1').textContent),500)},300)},
   diag(){let all=0,sv=0;try{const v=speechSynthesis.getVoices();all=v.length;sv=v.filter(x=>/^sv/i.test(x.lang)).length}catch(e){}const os=(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0].replace(/_/g,'.');return `Talsyntes: ${'speechSynthesis' in window?'finns':'saknas'} · röster: ${all} (svenska: ${sv}) · ${os}`}
 };
-function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v46)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
+function soundTestHTML(){return `<details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v47)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
 
 /* ============ film export ============ */
 const FW=1080,FH=1350,IX=60,IY=60,IW=960,IH=720;
