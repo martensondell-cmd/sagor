@@ -778,7 +778,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)).slice(0,160))});
 addEventListener('pagehide',()=>{DBG.log('sidan stängs/laddas om');DBG.flush()});
 document.addEventListener('visibilitychange',()=>{DBG.log('synlighet: '+document.visibilityState);if(document.hidden)DBG.flush()});
-DBG.log('start v50 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
+DBG.log('start v51 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
 </script>
 <script>
 /* ============ helpers ============ */
@@ -822,7 +822,7 @@ D('riddartid','tid','Riddartiden',{t:'För länge, länge sedan, när riddarna r
 D('farfar','tid','Farfars tid',{t:'När farfar var liten'},`<circle cx="30" cy="22" r="6" fill="#eceff3"/><circle cx="40" cy="12" r="5" fill="#eceff3"/><path d="M24 44 V30 H34 V44" fill="#5d5864"/><rect x="16" y="44" width="46" height="28" rx="5" fill="${B}"/><rect x="58" y="28" width="26" height="44" rx="3" fill="${R}"/><rect x="64" y="34" width="14" height="11" fill="#cfe9ff"/><circle cx="30" cy="76" r="9" fill="${Y}"/><circle cx="68" cy="76" r="9" fill="${Y}"/><path d="M10 88 H92"/>`);
 D('nutid','tid','I dag',{t:'Alldeles nyss, en helt vanlig tisdag'},`<path d="M18 30 q0-8 8-8 h48 q8 0 8 8 v54 H18Z" fill="#fff"/><path d="M18 30 q0-8 8-8 h48 q8 0 8 8 v8 H18Z" fill="${R}"/><path d="M34 14 v14 M66 14 v14"/><circle cx="50" cy="62" r="11" fill="${Y}"/><path d="M50 44 v4 M50 76 v4 M32 62 h4 M64 62 h4 M38 50 l3 3 M62 50 l-3 3 M38 74 l3-3 M62 74 l-3-3"/>`);
 D('framtid','tid','Framtiden',{t:'Om hundra år, när bilarna kan flyga'},`<path d="M30 54 q20-34 40 0" fill="#cfe9ff"/>${E(45,44,2.5)}${E(55,44,2.5)}<ellipse cx="50" cy="58" rx="40" ry="12" fill="#7fd0c4"/><circle cx="28" cy="58" r="3" fill="${Y}"/><circle cx="50" cy="62" r="3" fill="${Y}"/><circle cx="72" cy="58" r="3" fill="${Y}"/><path d="M34 74 l-6 14 M50 74 v16 M66 74 l6 14" stroke="${O}"/>`);
-D('sagotid','tid','Det var en gång',{t:'Det var en gång'},`<path d="M8 32 q22-10 42 4 q20-14 42-4 v50 q-22-8-42 4 q-20-12-42-4Z" fill="#fff"/><path d="M50 36 v50"/><path d="M18 46 q12-4 24 2 M18 56 q12-4 24 2 M58 48 q12-6 24-2 M58 58 q12-6 24-2" stroke="#b7aec4"/>${star(28,16,8,Y)}${star(72,12,6,Y)}${star(52,10,4,Pk)}`);
+D('sagotid','tid','Det var en gång',{t:'Det var en gång'},`<path d="M8 32 q22-10 42 4 q20-14 42-4 v51 q-22-8-42 4 q-20-12-42-4Z" fill="#fff"/><path d="M50 36 v51"/><path d="M18 46 q12-4 24 2 M18 56 q12-4 24 2 M58 48 q12-6 24-2 M58 58 q12-6 24-2" stroke="#b7aec4"/>${star(28,16,8,Y)}${star(72,12,6,Y)}${star(52,10,4,Pk)}`);
 // --- Plats
 D('stad','plats','Staden',{in:'i den stora staden'},`<rect x="10" y="40" width="24" height="50" fill="#f29e7a"/><rect x="34" y="20" width="26" height="70" fill="#7fb3e0"/><rect x="60" y="48" width="30" height="42" fill="${Y}"/><path d="M16 50h6M16 62h6M16 74h6M40 30h6M50 30h4M40 44h6M50 44h4M40 58h6M50 58h4M40 72h6M50 72h4M66 58h6M78 58h6M66 72h6M78 72h6" stroke="#fff" stroke-width="5"/><path d="M4 90 H96"/>`);
 D('skog','plats','Skogen',{in:'i den djupa skogen'},`${pine(26,90,58,'#4c9a50')}${pine(72,90,72,'#3f8a4a')}${pine(48,92,44,'#6cbf5f')}`);
@@ -1501,7 +1501,7 @@ function boxTo(el,box){if(!el||!box)return;const rr=el.getBoundingClientRect(),b
 })();
 /* i Claude: loggen sparas i artefaktens databas så att Claude kan läsa den direkt */
 (async()=>{if(window.SV_AI||!window.claude||!claude.use)return;let db=null;try{db=await claude.use('db')}catch(e){}if(!db)return;
-  const push=async()=>{if(!DBG.takeDirty())return;try{await db.doc('logg/'+DBG.sid).set({v:'v50',start:DBG.t0,upd:Date.now(),ua:(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0],lines:DBG.session().slice(-220)})}catch(e){}};
+  const push=async()=>{if(!DBG.takeDirty())return;try{await db.doc('logg/'+DBG.sid).set({v:'v51',start:DBG.t0,upd:Date.now(),ua:(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0],lines:DBG.session().slice(-220)})}catch(e){}};
   setTimeout(push,4000);setInterval(push,15000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push()})})();
 document.addEventListener('click',e=>{if(e.target&&e.target.id==='dbgOpen'){e.stopPropagation();showDiag('Felsökningslogg','')}},true);
 /* ============ lås zoom (nyp, dubbeltryck) ============ */
@@ -2026,12 +2026,12 @@ const Voice={on:false,ok:'speechSynthesis' in window,all:[],get list(){const re=
         let pitch=p.pitch*(dlg?p.dlg:1),rate=p.rate*(dlg?1.02:1),vol=1;
         if(dlg&&/!$/.test(clean)){pitch*=1.03;rate*=1.03}
         if(whisper){vol=.55;rate*=.92}
-        let pause=dlg?260:200;if(/(…|\.\.\.)$/.test(clean))pause=650;
+        let pause=dlg?520:480;if(/(…|\.\.\.)$/.test(clean))pause=800;
         out.push({text:clean,pitch,rate,vol,pause:pause*pm});
       });
-      if(out.length)out[out.length-1].pause+=420*pm;
+      if(out.length)out[out.length-1].pause+=450*pm;
     });
-    return out.flatMap(sg=>{if(sg.text.length<=230)return[sg];const ss=sg.text.split(/(?<=[.!?…])\s+/);const ch=[];let cur='';ss.forEach(x=>{if(cur&&(cur+' '+x).length>230){ch.push(cur);cur=x}else cur=cur?cur+' '+x:x});if(cur)ch.push(cur);return ch.map((t,i)=>({...sg,text:t,pause:i<ch.length-1?120:sg.pause}))});
+    return out.flatMap(sg=>{const ch=sg.text.split(/(?<=[.!?…])\s+(?=[A-ZÅÄÖ0-9–-])/).map(x=>x.trim()).filter(Boolean);if(ch.length<2)return[sg];return ch.map((t,i)=>({...sg,text:t,pause:i<ch.length-1?Math.round(480*pm):sg.pause}))});
   },
   sheetText(i){const st=RD.st,n=st.pages.length;if(i===0)return `${st.title}.\n${st.dedication||''}`;if(i<=n)return st.pages[i-1].text;return endLine(st)},
   status(msg){$('#lisTxt').textContent=msg},
@@ -2132,6 +2132,8 @@ function piperUnlock(){const a=Rec.el();try{if(navigator.audioSession)navigator.
 /* Läsning med Piper: meningarna räknas ut en i förväg medan föregående spelas.
    Varje sida sparas också, så att hela boken blir en inspelning när den lästs igenom. */
 const PREC={sid:null,voice:null,sheets:{}};
+/* pauser i uppläsningen (millisekunder) */
+const PAUS={mening:600,stycke:950,sida:700};
 function precFor(st,p){if(PREC.sid!==st.id||PREC.voice!==p.piper){PREC.sid=st.id;PREC.voice=p.piper;PREC.sheets={}}return PREC}
 async function piperSheet(i,text,p,gen,nohl){
   const st=RD.st,rec=precFor(st,p),a=Rec.el(),sr=22050;
@@ -2145,7 +2147,7 @@ async function piperSheet(i,text,p,gen,nohl){
     for(let j=0;j<jobs.length;j++){
       let r;try{r=await jobs[j]}catch(e){DBG.log('piper gen: '+(e&&e.message));return false}
       if(!Voice.on||gen!==Voice.gen)return false;
-      const last=j===jobs.length-1,pad=last?(k===paras.length-1?350:480):230;
+      const last=j===jobs.length-1,pad=last?(k===paras.length-1?PAUS.sida:PAUS.stycke):PAUS.mening;
       const w=PIPER.wav(r.samples,r.sampleRate||sr,pad);parts.push(w.i16);
       await new Promise(res=>{let done=false;const fin=()=>{if(done)return;done=true;URL.revokeObjectURL(w.url);res()};a.onended=fin;a.onerror=fin;a.src=w.url;
         const q=a.play();if(q&&q.catch)q.catch(err=>{DBG.log('piper play: '+(err&&err.name));if(!Voice.heard){Voice.stop();needTap()}fin()});
@@ -2163,7 +2165,7 @@ async function piperRecord1(st,p,onp){
   for(let i=0;i<n;i++){if(rec.sheets[i])continue;onp&&onp(30+70*i/n,'Läser in sida '+(i+1)+' av '+n);
     const text=sheetText(st,i);const paras=text.split(/\n+/).map(x=>x.trim()).filter(x=>/[\wåäöÅÄÖ]/.test(x));const parts=[];
     for(let k=0;k<paras.length;k++){const ss=await PIPER.phon(paras[k].replace(/[”“"]/g,''),p.ev);
-      for(let j=0;j<ss.length;j++){const r=await PIPER.gen(p.piper,ss[j],p.speed);const last=j===ss.length-1;parts.push(PIPER.wav(r.samples,sr,last?(k===paras.length-1?350:480):230).i16)}}
+      for(let j=0;j<ss.length;j++){const r=await PIPER.gen(p.piper,ss[j],p.speed);const last=j===ss.length-1;parts.push(PIPER.wav(r.samples,sr,last?(k===paras.length-1?PAUS.sida:PAUS.stycke):PAUS.mening).i16)}}
     const m=parts.reduce((x,y)=>x+y.length,0),all=new Int16Array(m);let o=0;parts.forEach(x=>{all.set(x,o);o+=x.length});rec.sheets[i]=all}
   return piperSave(st,p);
 }
@@ -2273,7 +2275,7 @@ const LT={ac:null,
   t8(){Unlock.start();setTimeout(()=>{this.t1();setTimeout(()=>this.r(8,document.getElementById('lt-1').textContent),500)},300)},
   diag(){let all=0,sv=0;try{const v=speechSynthesis.getVoices();all=v.length;sv=v.filter(x=>/^sv/i.test(x.lang)).length}catch(e){}const os=(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0].replace(/_/g,'.');return `Talsyntes: ${'speechSynthesis' in window?'finns':'saknas'} · röster: ${all} (svenska: ${sv}) · ${os}`}
 };
-function soundTestHTML(){return `<button class="chipbtn" id="dbgOpen" style="align-self:flex-start">🩺 Felsökningslogg</button><details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v50)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
+function soundTestHTML(){return `<button class="chipbtn" id="dbgOpen" style="align-self:flex-start">🩺 Felsökningslogg</button><details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v51)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
 
 /* ============ film export ============ */
 const FW=1080,FH=1350,IX=60,IY=60,IW=960,IH=720;
@@ -2801,7 +2803,7 @@ async function openStudioInner(st,at){
 }
 function closeStudio(){SW.phase=null;swPersist();swWake(false);stStop();liveRelease();BG.paused=false;try{localStorage.removeItem('sv:stuResume')}catch(e){}STU.state='idle';$('#modal').innerHTML='';if(S.view==='read'){renderSheet();updRecBtn()}}
 function showDiag(title,detail){
-  const log=['Sagoverkstaden v50 · '+(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' · '+(window.DBGgeo?DBGgeo():''),...DBG.get().slice(-250)].join('\n');const inClaude=!window.SV_AI;
+  const log=['Sagoverkstaden v51 · '+(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' · '+(window.DBGgeo?DBGgeo():''),...DBG.get().slice(-250)].join('\n');const inClaude=!window.SV_AI;
   $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="dgh"><div class="sheet"><h2 id="dgh">${esc(title)}</h2>${detail?`<p class="note">${esc(detail)}</p>`:''}<p class="mini">${inClaude?'Loggen skickas automatiskt till Claude i bakgrunden. Den innehåller inga namn eller sagotexter.':'Tryck <b>Dela</b> och skicka loggen till Claude i chatten, så går det att se vad som gick långsamt eller fel. Den innehåller inga namn eller sagotexter.'}</p><pre class="dglog" id="dgLog">${esc(log)||'(tom logg)'}</pre><div class="row" style="justify-content:space-between"><button class="btn sec" id="dgClear">Rensa loggen</button><span class="row"><button class="btn sec" id="dgCopy">Kopiera</button>${navigator.share?'<button class="btn sec" id="dgShare">Dela</button>':''}<button class="btn" id="dgClose">Stäng</button></span></div></div></div>`;
   const m=$('#modal');m.onchange=null;
   m.onclick=e=>{const t=e.target;if(t.id==='dgClose'||t.classList.contains('mback')){m.innerHTML='';return}
