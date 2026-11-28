@@ -59,47 +59,64 @@ async function apiErr(r,name){let t='';try{t=await r.text()}catch(e){}const low=
 function bestModel(ids,prefs){for(const re of prefs){const m=ids.filter(i=>re.test(i)).sort().reverse()[0];if(m)return m}return ids[0]}
 const ENGINES={
   gemini:{label:'Google Gemini',key:true,keyUrl:'https://aistudio.google.com/apikey',note:'Gratis nyckel med ett Google-konto.',
-    async model(c){if(c.geminiModel)return c.geminiModel;if(ENGINES.gemini._m)return ENGINES.gemini._m;
-      try{let r;try{r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(c.geminiKey));if(!r.ok)throw new Error('status '+r.status)}catch(e1){DBGlog('Gemini modellista med ?key: '+e1.message+' – provar nyckel i huvud');r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':c.geminiKey}});ENGINES.gemini._hdr=true}
-        DBGlog('Gemini modellista '+r.status);const j=await r.json();
-        const ids=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(i=>/^gemini/.test(i)&&!/(image|tts|live|audio|embedding|computer|thinking-exp|vision)/.test(i));
-        /* reservlista: nyaste flash, sedan stabila äldre flash och flash-lite (egna kvoter, sällan överbelastade) */
-        const pick=re=>ids.filter(i=>re.test(i)).sort().reverse()[0];
-        const list=[pick(/^gemini-[\d.]+-flash$/),pick(/^gemini-[\d.]+-flash(-preview)?$/),'gemini-2.5-flash'].concat(ids.includes('gemini-2.5-flash-lite')?['gemini-2.5-flash-lite']:[pick(/^gemini-[\d.]+-flash-lite$/)]).filter((x,i,a)=>x&&a.indexOf(x)===i&&(x==='gemini-2.5-flash'?ids.includes(x)||!ids.length:true));
-        ENGINES.gemini._list=list.length?list:[bestModel(ids,[/flash/,/pro/])];DBGlog('Gemini modeller: '+ENGINES.gemini._list.join(', '));
-        return ENGINES.gemini._m=ENGINES.gemini._list[0]}catch(e){return'gemini-2.5-flash'}},
-    /* lite tänkande = första orden kommer snabbt; telefonen tappar annars ibland en tyst uppkoppling. Nätverksfel innan text kommit provas en gång till. */
-    async run(input,o,c){const first=await this.model(c);const m=msgs(input);
-      const models=[this._ok,first,...(this._list||[])].filter((x,i,a)=>x&&a.indexOf(x)===i);
-      let lastErr;
+    U:'https://generativelanguage.googleapis.com/v1beta/',
+    /* nyckeln skickas som ?key= eller i huvudet x-goog-api-key (nya AQ.-nycklar) – det som fungerar sparas */
+    req(c,path,init,ms,outer){const hdr=!!this._hdr,ac=new AbortController();let to=false;const tm=setTimeout(()=>{to=true;ac.abort()},ms);const stop=()=>ac.abort();if(outer)outer.addEventListener('abort',stop,{once:true});
+      const url=this.U+path+(hdr?'':(path.includes('?')?'&':'?')+'key='+encodeURIComponent(c.geminiKey));
+      const h=Object.assign({},init&&init.headers||{},hdr?{'x-goog-api-key':c.geminiKey}:{});
+      return realFetch(url,Object.assign({},init,{headers:h,signal:ac.signal})).then(r=>{clearTimeout(tm);return r},e=>{clearTimeout(tm);if(outer&&outer.aborted)throw{code:'cancelled'};throw{code:'net',slow:to,message:to?'svarade inte på '+Math.round(ms/1000)+' s':String(e&&e.message||e)}}).finally(()=>{if(outer)outer.removeEventListener('abort',stop)})},
+    async model(c){if(this._list)return this._list[0];
+      let ids=[];
+      for(let k=0;k<2;k++){try{const r=await this.req(c,'models?pageSize=200',{},12000);DBGlog('Gemini modellista '+r.status+(this._hdr?' (nyckel i huvud)':''));
+          if(r.ok){ids=((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(i=>/^gemini/.test(i)&&!/(image|tts|live|audio|embedding|computer|thinking-exp|vision)/.test(i));break}
+          if(r.status===400||r.status===401||r.status===403){const er=await apiErr(r,'Gemini');if(k===0){this._hdr=!this._hdr;continue}throw er}break}
+        catch(e){if(e&&e.code&&e.code!=='net')throw e;DBGlog('Gemini modellista: '+(e&&e.message));this._hdr=!this._hdr}}
+      const pick=re=>ids.filter(i=>re.test(i)).sort().reverse()[0];
+      /* stabila modeller först, den allra nyaste sist (den har varit överbelastad) */
+      const list=['gemini-2.5-flash',pick(/^gemini-[\d.]+-flash-lite$/)||'gemini-2.5-flash-lite',pick(/^gemini-[\d.]+-flash$/),pick(/^gemini-[\d.]+-flash-preview$/),'gemini-2.0-flash'].filter((x,i,a)=>x&&a.indexOf(x)===i&&(!ids.length||ids.includes(x)));
+      this._list=list.length?list:['gemini-2.5-flash','gemini-2.5-flash-lite'];DBGlog('Gemini modeller: '+this._list.join(', '));return this._list[0]},
+    body(m,model,stream){const th=/^gemini-3/.test(model)?{thinkingLevel:'low'}:/^gemini-2\.5/.test(model)?{thinkingBudget:0}:null;
+      return JSON.stringify({contents:m.map(x=>({role:x.role==='assistant'?'model':'user',parts:[{text:x.content}]})),generationConfig:Object.assign({temperature:.9,maxOutputTokens:8192},th&&!this._noThink?{thinkingConfig:th}:{})})},
+    txt(j){return(((j.candidates||[])[0]||{}).content||{parts:[]}).parts.filter(p=>!p.thought).map(p=>p.text||'').join('')},
+    busy(st,msg){return[429,500,502,503,504,404].includes(st)||/overload|high demand|unavailable|not found|exhausted/i.test(msg)},
+    async run(input,o,c){await this.model(c);const m=msgs(input);
+      const models=[this._ok,...this._list].filter((x,i,a)=>x&&a.indexOf(x)===i);let lastErr=null;
       for(const model of models){
-        const think=/^gemini-3/.test(model)?{thinkingLevel:'low'}:/^gemini-2\.5-flash/.test(model)?{thinkingBudget:0}:null;
-        const mk=th=>({contents:m.map(x=>({role:x.role==='assistant'?'model':'user',parts:[{text:x.content}]})),generationConfig:Object.assign({temperature:.9},th?{thinkingConfig:th}:{})});
-        let th=think,next=false;
-        for(let tries=0;tries<3&&!next;tries++){const t0=Date.now();let got=0;
-          const ac=new AbortController(),stop=()=>ac.abort();if(o.signal){if(o.signal.aborted)throw{code:'cancelled'};o.signal.addEventListener('abort',stop,{once:true})}
-          let slow=false;const tm=setTimeout(()=>{slow=true;ac.abort()},30000);
-          try{DBGlog('Gemini '+model+(th?' (lite tänkande)':'')+(tries?' – nytt försök':''));
-            const hdr=!!this._hdr,base=`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
-            const r=await realFetch(hdr?base:base+'&key='+encodeURIComponent(c.geminiKey),{method:'POST',headers:Object.assign({'content-type':'application/json'},hdr?{'x-goog-api-key':c.geminiKey}:{}),body:JSON.stringify(mk(th)),signal:ac.signal});
-            DBGlog('Gemini '+model+' svarade '+r.status+(hdr?' (nyckel i huvud)':'')+' efter '+Math.round((Date.now()-t0)/1000)+' s');
-            if(!r.ok){clearTimeout(tm);const er=await apiErr(r,'Gemini');
-              if(th&&r.status===400&&/thinking/i.test(er.message)){th=null;tries--;continue}
-              if([429,500,503,504,404].includes(r.status)||/overload|high demand|unavailable|not found/i.test(er.message)){lastErr=er;next=true;DBGlog('Gemini '+model+' är upptagen – byter modell');break}
-              throw er}
-            clearTimeout(tm);o.onAlive&&o.onAlive();
-            const out=await sse(r,t=>{if(!got)DBGlog('Gemini första text efter '+Math.round((Date.now()-t0)/1000)+' s');got=t.length;o.onText&&o.onText({text:t})},j=>(((j.candidates||[])[0]||{}).content||{parts:[]}).parts.filter(p=>!p.thought).map(p=>p.text||'').join(''));
-            this._ok=model;return out}
-          catch(e){clearTimeout(tm);if(o.signal&&o.signal.aborted)throw{code:'cancelled'};if(e&&typeof e.code==='string')throw e;
-            DBGlog('Gemini '+model+(slow?' svarade inte på 30 s':' nätverksfel')+' efter '+Math.round((Date.now()-t0)/1000)+' s ('+got+' tecken): '+(e&&e.message));
-            lastErr={code:'tool_error',message:'Gemini: '+(slow?'svarade inte':(e&&e.message))};
-            if(got)throw{code:'tool_error',message:'Gemini: '+(e&&e.message)};
-            if(slow){next=true;break}
-            if(tries===0)this._hdr=!this._hdr;o.onAlive&&o.onAlive()}
-          finally{if(o.signal)o.signal.removeEventListener('abort',stop)}}
+        /* 1) strömmat svar (texten syns medan den skrivs) */
+        let t0=Date.now(),got=0,ns=false;try{ns=Date.now()-(+localStorage.getItem('sv:gemNS')||0)<86400000}catch(e){}
+        if(!ns)try{DBGlog('Gemini '+model+': strömmar');
+          const r=await this.req(c,'models/'+model+':streamGenerateContent?alt=sse',{method:'POST',headers:{'content-type':'application/json'},body:this.body(m,model,true)},25000,o.signal);
+          DBGlog('Gemini '+model+' svarade '+r.status+' efter '+Math.round((Date.now()-t0)/1000)+' s');
+          if(!r.ok){const er=await apiErr(r,'Gemini');if(r.status===400&&/thinking/i.test(er.message)&&!this._noThink){this._noThink=true;DBGlog('Gemini: utan tänkinställning');return this.run(input,o,c)}
+            if(this.busy(r.status,er.message)){lastErr=er;DBGlog('Gemini '+model+' upptagen ('+r.status+') – nästa modell');continue}throw er}
+          o.onAlive&&o.onAlive();
+          const out=await sse(r,t=>{if(!got)DBGlog('Gemini första text efter '+Math.round((Date.now()-t0)/1000)+' s');got=t.length;o.onText&&o.onText({text:t})},j=>this.txt(j));
+          if(out&&out.length>20){this._ok=model;return out}
+          DBGlog('Gemini '+model+': tomt strömsvar');}
+        catch(e){if(e&&e.code==='cancelled')throw e;if(e&&e.code&&e.code!=='net')throw e;
+          DBGlog('Gemini '+model+' ström: '+(e&&e.message||e)+' ('+got+' tecken)');lastErr={code:'tool_error',message:'Gemini: '+(e&&e.message||e)};this._streamFail=!got;
+          if(got>2000)throw lastErr}
+        /* 2) samma modell utan strömning (ett enda svar) – fungerar när telefonen tappar strömmen */
+        t0=Date.now();
+        try{DBGlog('Gemini '+model+': helt svar');o.onAlive&&o.onAlive();
+          const ka=setInterval(()=>o.onAlive&&o.onAlive(),10000);let r;
+          try{r=await this.req(c,'models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json'},body:this.body(m,model,false)},100000,o.signal)}finally{clearInterval(ka)}
+          DBGlog('Gemini '+model+' helt svar '+r.status+' efter '+Math.round((Date.now()-t0)/1000)+' s');
+          if(!r.ok){const er=await apiErr(r,'Gemini');if(this.busy(r.status,er.message)){lastErr=er;continue}throw er}
+          const out=this.txt(await r.json());if(out){if(this._streamFail){try{localStorage.setItem('sv:gemNS',String(Date.now()))}catch(e){}DBGlog('Gemini: strömning fungerar inte här – använder helt svar i ett dygn')}o.onText&&o.onText({text:out});this._ok=model;return out}}
+        catch(e){if(e&&e.code==='cancelled')throw e;if(e&&e.code&&e.code!=='net')throw e;DBGlog('Gemini '+model+' helt svar: '+(e&&e.message||e));lastErr={code:'tool_error',message:'Gemini: '+(e&&e.message||e)}}
       }
-      if(lastErr&&/high demand|overload|503/i.test(lastErr.message))lastErr={code:'rate_limited',message:'Gemini är överbelastad just nu.'};
-      throw lastErr||{code:'tool_error',message:'Gemini svarade inte'}}},
+      if(lastErr&&/high demand|overload|503|exhausted|429/i.test(lastErr.message))lastErr={code:'rate_limited',message:'Gemini är överbelastad just nu.'};
+      throw lastErr||{code:'tool_error',message:'Gemini svarade inte'}},
+    /* snabb kontroll av varje modell, visas under Testa */
+    async check(c,show){this._list=null;await this.model(c);const res=[];
+      for(const model of this._list){const t0=Date.now();show&&show('Provar '+model+' …');
+        try{const r=await this.req(c,'models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json'},body:this.body([{role:'user',content:'Svara bara: Hej!'}],model,false)},20000);
+          const ok=r.ok;let t='';if(ok)t=this.txt(await r.json());else t=(await apiErr(r,'')).message.slice(0,80);
+          res.push({model,ok,st:r.status,s:((Date.now()-t0)/1000).toFixed(1),t});if(ok&&!this._ok)this._ok=model}
+        catch(e){if(e&&e.code&&e.code!=='net'){res.push({model,ok:false,st:e.code,s:((Date.now()-t0)/1000).toFixed(1),t:e.message||''});if(e.code==='bad_key')break;continue}
+          res.push({model,ok:false,st:'–',s:((Date.now()-t0)/1000).toFixed(1),t:e&&e.message||''})}}
+      DBGlog('Gemini-test: '+res.map(x=>x.model+' '+(x.ok?'OK':x.st)+' '+x.s+' s').join(' | '));return res}},
   claude:{label:'Claude (Anthropic)',key:true,keyUrl:'https://console.anthropic.com/settings/keys',note:'Kostar en liten summa per saga.',
     H(c){return{'x-api-key':c.claudeKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true','content-type':'application/json'}},
     async model(c){if(c.claudeModel)return c.claudeModel;if(this._m)return this._m;try{const r=await realFetch('https://api.anthropic.com/v1/models?limit=100',{headers:this.H(c)});const j=await r.json();const ids=(j.data||[]).map(m=>m.id);return this._m=bestModel(ids,[/sonnet/,/opus/,/haiku/])}catch(e){return'claude-sonnet-5-5'}},
@@ -150,7 +167,7 @@ async function chain(){const c=cfg();const want=c.engine||'none';
   if(want==='none')return[];
   if(want==='bridge')return['bridge'];
   if(IOS&&(want==='webllm'||want==='builtin')){if(!chain.told){chain.told=1;DBGlog('AI '+want+' fungerar inte på iPhone – gratis-AI skriver i stället')}return['free']}
-  if(want!=='auto'){const e=ENGINES[want];if(!e)return[];if(e.key&&!c[want+'Key'])return[];return want==='free'?['free','bridge']:(want==='webllm'||want==='builtin')?[want,'free']:[want]}
+  if(want!=='auto'){const e=ENGINES[want];if(!e)return[];if(e.key&&!c[want+'Key'])return[];return want==='free'?['free','bridge']:(want==='webllm'||want==='builtin'||want==='gemini')?[want,'free']:[want]}
   const out=[];for(const k of['gemini','claude','openai'])if(c[k+'Key'])out.push(k);
   if(await ENGINES.builtin.status()==='available')out.push('builtin');
   if(c.webllmReady&&navigator.gpu&&!IOS)out.push('webllm');
@@ -307,6 +324,9 @@ async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine=
       p.textContent='Testar …';t.disabled=true;
       try{const k=await pickEngine();if(k==='bridge'&&cfg().engine==='bridge'){if(t.id==='aiSave'){const f=onDone;m.innerHTML='';onDone=null;f&&f();return}p.innerHTML='<b class="good">Klart.</b> När en saga skrivs öppnas din AI-app, och du klistrar in svaret här.';return}
         if(!k){if(t.id==='aiSave'){const f=onDone;m.innerHTML='';onDone=null;f&&f();return}p.textContent='Ingen AI är vald. Sagorna skrivs då av den enklare sagomotorn.';return}
+        if(k==='gemini'){const res=await ENGINES.gemini.check(cfg(),t=>{p.textContent=t});const ok=res.filter(x=>x.ok);
+          p.innerHTML=(ok.length?'<b class="good">Fungerar!</b> ':'<b class="bad">Ingen modell svarade.</b> ')+res.map(x=>esc(x.model)+': '+(x.ok?'✓ '+x.s+' s':'✗ '+esc(String(x.st))+' '+esc(String(x.t).slice(0,60)))).join('<br>');
+          if(ok.length&&t.id==='aiSave'){const f=onDone;setTimeout(()=>{m.innerHTML='';onDone=null;f&&f()},900)}return}
         const r=await sample('Skriv en mening på svenska om en glad katt.',{onText:({text})=>{p.textContent='Svarar: '+text.slice(-80)}});
         p.innerHTML='<b class="good">Fungerar!</b> '+esc(ENGINES[r.engine].label)+': ”'+esc(String(r.text).trim().slice(0,120))+'”';
         if(t.id==='aiSave'){const f=onDone;setTimeout(()=>{m.innerHTML='';onDone=null;f&&f()},700)}}

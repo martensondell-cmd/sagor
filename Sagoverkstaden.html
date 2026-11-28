@@ -67,47 +67,64 @@ async function apiErr(r,name){let t='';try{t=await r.text()}catch(e){}const low=
 function bestModel(ids,prefs){for(const re of prefs){const m=ids.filter(i=>re.test(i)).sort().reverse()[0];if(m)return m}return ids[0]}
 const ENGINES={
   gemini:{label:'Google Gemini',key:true,keyUrl:'https://aistudio.google.com/apikey',note:'Gratis nyckel med ett Google-konto.',
-    async model(c){if(c.geminiModel)return c.geminiModel;if(ENGINES.gemini._m)return ENGINES.gemini._m;
-      try{let r;try{r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(c.geminiKey));if(!r.ok)throw new Error('status '+r.status)}catch(e1){DBGlog('Gemini modellista med ?key: '+e1.message+' – provar nyckel i huvud');r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':c.geminiKey}});ENGINES.gemini._hdr=true}
-        DBGlog('Gemini modellista '+r.status);const j=await r.json();
-        const ids=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(i=>/^gemini/.test(i)&&!/(image|tts|live|audio|embedding|computer|thinking-exp|vision)/.test(i));
-        /* reservlista: nyaste flash, sedan stabila äldre flash och flash-lite (egna kvoter, sällan överbelastade) */
-        const pick=re=>ids.filter(i=>re.test(i)).sort().reverse()[0];
-        const list=[pick(/^gemini-[\d.]+-flash$/),pick(/^gemini-[\d.]+-flash(-preview)?$/),'gemini-2.5-flash'].concat(ids.includes('gemini-2.5-flash-lite')?['gemini-2.5-flash-lite']:[pick(/^gemini-[\d.]+-flash-lite$/)]).filter((x,i,a)=>x&&a.indexOf(x)===i&&(x==='gemini-2.5-flash'?ids.includes(x)||!ids.length:true));
-        ENGINES.gemini._list=list.length?list:[bestModel(ids,[/flash/,/pro/])];DBGlog('Gemini modeller: '+ENGINES.gemini._list.join(', '));
-        return ENGINES.gemini._m=ENGINES.gemini._list[0]}catch(e){return'gemini-2.5-flash'}},
-    /* lite tänkande = första orden kommer snabbt; telefonen tappar annars ibland en tyst uppkoppling. Nätverksfel innan text kommit provas en gång till. */
-    async run(input,o,c){const first=await this.model(c);const m=msgs(input);
-      const models=[this._ok,first,...(this._list||[])].filter((x,i,a)=>x&&a.indexOf(x)===i);
-      let lastErr;
+    U:'https://generativelanguage.googleapis.com/v1beta/',
+    /* nyckeln skickas som ?key= eller i huvudet x-goog-api-key (nya AQ.-nycklar) – det som fungerar sparas */
+    req(c,path,init,ms,outer){const hdr=!!this._hdr,ac=new AbortController();let to=false;const tm=setTimeout(()=>{to=true;ac.abort()},ms);const stop=()=>ac.abort();if(outer)outer.addEventListener('abort',stop,{once:true});
+      const url=this.U+path+(hdr?'':(path.includes('?')?'&':'?')+'key='+encodeURIComponent(c.geminiKey));
+      const h=Object.assign({},init&&init.headers||{},hdr?{'x-goog-api-key':c.geminiKey}:{});
+      return realFetch(url,Object.assign({},init,{headers:h,signal:ac.signal})).then(r=>{clearTimeout(tm);return r},e=>{clearTimeout(tm);if(outer&&outer.aborted)throw{code:'cancelled'};throw{code:'net',slow:to,message:to?'svarade inte på '+Math.round(ms/1000)+' s':String(e&&e.message||e)}}).finally(()=>{if(outer)outer.removeEventListener('abort',stop)})},
+    async model(c){if(this._list)return this._list[0];
+      let ids=[];
+      for(let k=0;k<2;k++){try{const r=await this.req(c,'models?pageSize=200',{},12000);DBGlog('Gemini modellista '+r.status+(this._hdr?' (nyckel i huvud)':''));
+          if(r.ok){ids=((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(i=>/^gemini/.test(i)&&!/(image|tts|live|audio|embedding|computer|thinking-exp|vision)/.test(i));break}
+          if(r.status===400||r.status===401||r.status===403){const er=await apiErr(r,'Gemini');if(k===0){this._hdr=!this._hdr;continue}throw er}break}
+        catch(e){if(e&&e.code&&e.code!=='net')throw e;DBGlog('Gemini modellista: '+(e&&e.message));this._hdr=!this._hdr}}
+      const pick=re=>ids.filter(i=>re.test(i)).sort().reverse()[0];
+      /* stabila modeller först, den allra nyaste sist (den har varit överbelastad) */
+      const list=['gemini-2.5-flash',pick(/^gemini-[\d.]+-flash-lite$/)||'gemini-2.5-flash-lite',pick(/^gemini-[\d.]+-flash$/),pick(/^gemini-[\d.]+-flash-preview$/),'gemini-2.0-flash'].filter((x,i,a)=>x&&a.indexOf(x)===i&&(!ids.length||ids.includes(x)));
+      this._list=list.length?list:['gemini-2.5-flash','gemini-2.5-flash-lite'];DBGlog('Gemini modeller: '+this._list.join(', '));return this._list[0]},
+    body(m,model,stream){const th=/^gemini-3/.test(model)?{thinkingLevel:'low'}:/^gemini-2\.5/.test(model)?{thinkingBudget:0}:null;
+      return JSON.stringify({contents:m.map(x=>({role:x.role==='assistant'?'model':'user',parts:[{text:x.content}]})),generationConfig:Object.assign({temperature:.9,maxOutputTokens:8192},th&&!this._noThink?{thinkingConfig:th}:{})})},
+    txt(j){return(((j.candidates||[])[0]||{}).content||{parts:[]}).parts.filter(p=>!p.thought).map(p=>p.text||'').join('')},
+    busy(st,msg){return[429,500,502,503,504,404].includes(st)||/overload|high demand|unavailable|not found|exhausted/i.test(msg)},
+    async run(input,o,c){await this.model(c);const m=msgs(input);
+      const models=[this._ok,...this._list].filter((x,i,a)=>x&&a.indexOf(x)===i);let lastErr=null;
       for(const model of models){
-        const think=/^gemini-3/.test(model)?{thinkingLevel:'low'}:/^gemini-2\.5-flash/.test(model)?{thinkingBudget:0}:null;
-        const mk=th=>({contents:m.map(x=>({role:x.role==='assistant'?'model':'user',parts:[{text:x.content}]})),generationConfig:Object.assign({temperature:.9},th?{thinkingConfig:th}:{})});
-        let th=think,next=false;
-        for(let tries=0;tries<3&&!next;tries++){const t0=Date.now();let got=0;
-          const ac=new AbortController(),stop=()=>ac.abort();if(o.signal){if(o.signal.aborted)throw{code:'cancelled'};o.signal.addEventListener('abort',stop,{once:true})}
-          let slow=false;const tm=setTimeout(()=>{slow=true;ac.abort()},30000);
-          try{DBGlog('Gemini '+model+(th?' (lite tänkande)':'')+(tries?' – nytt försök':''));
-            const hdr=!!this._hdr,base=`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
-            const r=await realFetch(hdr?base:base+'&key='+encodeURIComponent(c.geminiKey),{method:'POST',headers:Object.assign({'content-type':'application/json'},hdr?{'x-goog-api-key':c.geminiKey}:{}),body:JSON.stringify(mk(th)),signal:ac.signal});
-            DBGlog('Gemini '+model+' svarade '+r.status+(hdr?' (nyckel i huvud)':'')+' efter '+Math.round((Date.now()-t0)/1000)+' s');
-            if(!r.ok){clearTimeout(tm);const er=await apiErr(r,'Gemini');
-              if(th&&r.status===400&&/thinking/i.test(er.message)){th=null;tries--;continue}
-              if([429,500,503,504,404].includes(r.status)||/overload|high demand|unavailable|not found/i.test(er.message)){lastErr=er;next=true;DBGlog('Gemini '+model+' är upptagen – byter modell');break}
-              throw er}
-            clearTimeout(tm);o.onAlive&&o.onAlive();
-            const out=await sse(r,t=>{if(!got)DBGlog('Gemini första text efter '+Math.round((Date.now()-t0)/1000)+' s');got=t.length;o.onText&&o.onText({text:t})},j=>(((j.candidates||[])[0]||{}).content||{parts:[]}).parts.filter(p=>!p.thought).map(p=>p.text||'').join(''));
-            this._ok=model;return out}
-          catch(e){clearTimeout(tm);if(o.signal&&o.signal.aborted)throw{code:'cancelled'};if(e&&typeof e.code==='string')throw e;
-            DBGlog('Gemini '+model+(slow?' svarade inte på 30 s':' nätverksfel')+' efter '+Math.round((Date.now()-t0)/1000)+' s ('+got+' tecken): '+(e&&e.message));
-            lastErr={code:'tool_error',message:'Gemini: '+(slow?'svarade inte':(e&&e.message))};
-            if(got)throw{code:'tool_error',message:'Gemini: '+(e&&e.message)};
-            if(slow){next=true;break}
-            if(tries===0)this._hdr=!this._hdr;o.onAlive&&o.onAlive()}
-          finally{if(o.signal)o.signal.removeEventListener('abort',stop)}}
+        /* 1) strömmat svar (texten syns medan den skrivs) */
+        let t0=Date.now(),got=0,ns=false;try{ns=Date.now()-(+localStorage.getItem('sv:gemNS')||0)<86400000}catch(e){}
+        if(!ns)try{DBGlog('Gemini '+model+': strömmar');
+          const r=await this.req(c,'models/'+model+':streamGenerateContent?alt=sse',{method:'POST',headers:{'content-type':'application/json'},body:this.body(m,model,true)},25000,o.signal);
+          DBGlog('Gemini '+model+' svarade '+r.status+' efter '+Math.round((Date.now()-t0)/1000)+' s');
+          if(!r.ok){const er=await apiErr(r,'Gemini');if(r.status===400&&/thinking/i.test(er.message)&&!this._noThink){this._noThink=true;DBGlog('Gemini: utan tänkinställning');return this.run(input,o,c)}
+            if(this.busy(r.status,er.message)){lastErr=er;DBGlog('Gemini '+model+' upptagen ('+r.status+') – nästa modell');continue}throw er}
+          o.onAlive&&o.onAlive();
+          const out=await sse(r,t=>{if(!got)DBGlog('Gemini första text efter '+Math.round((Date.now()-t0)/1000)+' s');got=t.length;o.onText&&o.onText({text:t})},j=>this.txt(j));
+          if(out&&out.length>20){this._ok=model;return out}
+          DBGlog('Gemini '+model+': tomt strömsvar');}
+        catch(e){if(e&&e.code==='cancelled')throw e;if(e&&e.code&&e.code!=='net')throw e;
+          DBGlog('Gemini '+model+' ström: '+(e&&e.message||e)+' ('+got+' tecken)');lastErr={code:'tool_error',message:'Gemini: '+(e&&e.message||e)};this._streamFail=!got;
+          if(got>2000)throw lastErr}
+        /* 2) samma modell utan strömning (ett enda svar) – fungerar när telefonen tappar strömmen */
+        t0=Date.now();
+        try{DBGlog('Gemini '+model+': helt svar');o.onAlive&&o.onAlive();
+          const ka=setInterval(()=>o.onAlive&&o.onAlive(),10000);let r;
+          try{r=await this.req(c,'models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json'},body:this.body(m,model,false)},100000,o.signal)}finally{clearInterval(ka)}
+          DBGlog('Gemini '+model+' helt svar '+r.status+' efter '+Math.round((Date.now()-t0)/1000)+' s');
+          if(!r.ok){const er=await apiErr(r,'Gemini');if(this.busy(r.status,er.message)){lastErr=er;continue}throw er}
+          const out=this.txt(await r.json());if(out){if(this._streamFail){try{localStorage.setItem('sv:gemNS',String(Date.now()))}catch(e){}DBGlog('Gemini: strömning fungerar inte här – använder helt svar i ett dygn')}o.onText&&o.onText({text:out});this._ok=model;return out}}
+        catch(e){if(e&&e.code==='cancelled')throw e;if(e&&e.code&&e.code!=='net')throw e;DBGlog('Gemini '+model+' helt svar: '+(e&&e.message||e));lastErr={code:'tool_error',message:'Gemini: '+(e&&e.message||e)}}
       }
-      if(lastErr&&/high demand|overload|503/i.test(lastErr.message))lastErr={code:'rate_limited',message:'Gemini är överbelastad just nu.'};
-      throw lastErr||{code:'tool_error',message:'Gemini svarade inte'}}},
+      if(lastErr&&/high demand|overload|503|exhausted|429/i.test(lastErr.message))lastErr={code:'rate_limited',message:'Gemini är överbelastad just nu.'};
+      throw lastErr||{code:'tool_error',message:'Gemini svarade inte'}},
+    /* snabb kontroll av varje modell, visas under Testa */
+    async check(c,show){this._list=null;await this.model(c);const res=[];
+      for(const model of this._list){const t0=Date.now();show&&show('Provar '+model+' …');
+        try{const r=await this.req(c,'models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json'},body:this.body([{role:'user',content:'Svara bara: Hej!'}],model,false)},20000);
+          const ok=r.ok;let t='';if(ok)t=this.txt(await r.json());else t=(await apiErr(r,'')).message.slice(0,80);
+          res.push({model,ok,st:r.status,s:((Date.now()-t0)/1000).toFixed(1),t});if(ok&&!this._ok)this._ok=model}
+        catch(e){if(e&&e.code&&e.code!=='net'){res.push({model,ok:false,st:e.code,s:((Date.now()-t0)/1000).toFixed(1),t:e.message||''});if(e.code==='bad_key')break;continue}
+          res.push({model,ok:false,st:'–',s:((Date.now()-t0)/1000).toFixed(1),t:e&&e.message||''})}}
+      DBGlog('Gemini-test: '+res.map(x=>x.model+' '+(x.ok?'OK':x.st)+' '+x.s+' s').join(' | '));return res}},
   claude:{label:'Claude (Anthropic)',key:true,keyUrl:'https://console.anthropic.com/settings/keys',note:'Kostar en liten summa per saga.',
     H(c){return{'x-api-key':c.claudeKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true','content-type':'application/json'}},
     async model(c){if(c.claudeModel)return c.claudeModel;if(this._m)return this._m;try{const r=await realFetch('https://api.anthropic.com/v1/models?limit=100',{headers:this.H(c)});const j=await r.json();const ids=(j.data||[]).map(m=>m.id);return this._m=bestModel(ids,[/sonnet/,/opus/,/haiku/])}catch(e){return'claude-sonnet-5-5'}},
@@ -158,7 +175,7 @@ async function chain(){const c=cfg();const want=c.engine||'none';
   if(want==='none')return[];
   if(want==='bridge')return['bridge'];
   if(IOS&&(want==='webllm'||want==='builtin')){if(!chain.told){chain.told=1;DBGlog('AI '+want+' fungerar inte på iPhone – gratis-AI skriver i stället')}return['free']}
-  if(want!=='auto'){const e=ENGINES[want];if(!e)return[];if(e.key&&!c[want+'Key'])return[];return want==='free'?['free','bridge']:(want==='webllm'||want==='builtin')?[want,'free']:[want]}
+  if(want!=='auto'){const e=ENGINES[want];if(!e)return[];if(e.key&&!c[want+'Key'])return[];return want==='free'?['free','bridge']:(want==='webllm'||want==='builtin'||want==='gemini')?[want,'free']:[want]}
   const out=[];for(const k of['gemini','claude','openai'])if(c[k+'Key'])out.push(k);
   if(await ENGINES.builtin.status()==='available')out.push('builtin');
   if(c.webllmReady&&navigator.gpu&&!IOS)out.push('webllm');
@@ -315,6 +332,9 @@ async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine=
       p.textContent='Testar …';t.disabled=true;
       try{const k=await pickEngine();if(k==='bridge'&&cfg().engine==='bridge'){if(t.id==='aiSave'){const f=onDone;m.innerHTML='';onDone=null;f&&f();return}p.innerHTML='<b class="good">Klart.</b> När en saga skrivs öppnas din AI-app, och du klistrar in svaret här.';return}
         if(!k){if(t.id==='aiSave'){const f=onDone;m.innerHTML='';onDone=null;f&&f();return}p.textContent='Ingen AI är vald. Sagorna skrivs då av den enklare sagomotorn.';return}
+        if(k==='gemini'){const res=await ENGINES.gemini.check(cfg(),t=>{p.textContent=t});const ok=res.filter(x=>x.ok);
+          p.innerHTML=(ok.length?'<b class="good">Fungerar!</b> ':'<b class="bad">Ingen modell svarade.</b> ')+res.map(x=>esc(x.model)+': '+(x.ok?'✓ '+x.s+' s':'✗ '+esc(String(x.st))+' '+esc(String(x.t).slice(0,60)))).join('<br>');
+          if(ok.length&&t.id==='aiSave'){const f=onDone;setTimeout(()=>{m.innerHTML='';onDone=null;f&&f()},900)}return}
         const r=await sample('Skriv en mening på svenska om en glad katt.',{onText:({text})=>{p.textContent='Svarar: '+text.slice(-80)}});
         p.innerHTML='<b class="good">Fungerar!</b> '+esc(ENGINES[r.engine].label)+': ”'+esc(String(r.text).trim().slice(0,120))+'”';
         if(t.id==='aiSave'){const f=onDone;setTimeout(()=>{m.innerHTML='';onDone=null;f&&f()},700)}}
@@ -1142,7 +1162,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)).slice(0,160))});
 addEventListener('pagehide',()=>{DBG.log('sidan stängs/laddas om');DBG.flush()});
 document.addEventListener('visibilitychange',()=>{DBG.log('synlighet: '+document.visibilityState);if(document.hidden)DBG.flush()});
-DBG.log('start v54 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
+DBG.log('start v55 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1184,9 +1204,9 @@ D('urtid','tid','Urtiden',{t:'För miljoner år sedan, när vulkanerna rök'},`<
 D('vikingatid','tid','Vikingatiden',{t:'För tusen år sedan, på vikingarnas tid'},`<path d="M50 64 V14"/><path d="M28 20 H72 V56 H28Z" fill="${R}"/><path d="M28 32 H72 M28 44 H72" stroke="#fff" stroke-width="4"/><path d="M28 20 H72 V56 H28Z"/><path d="M10 58 q42 28 84 0 l-6 14 q-36 20-72 0Z" fill="${Br}"/><path d="M10 58 q-8-12 2-20 q8 2 4 10" fill="${Br}"/>${E(9,44,2)}<path d="M0 92 q8-6 16 0 t16 0 t16 0 t16 0 t16 0 t16 0" stroke="${B}"/>`);
 D('riddartid','tid','Riddartiden',{t:'För länge, länge sedan, när riddarna red'},`<path d="M50 30 V8"/><path d="M50 8 L68 13 L50 18Z" fill="${R}"/><path d="M30 42 H70 V90 H30Z" fill="#c9c2d6"/><path d="M26 30 h10 v6 h8 v-6 h12 v6 h8 v-6 h10 v14 H26Z" fill="#c9c2d6"/><path d="M42 90 V76 q8-10 16 0 V90Z" fill="#8a5a3c"/><rect x="45" y="52" width="10" height="12" rx="5" fill="${Y}"/>`);
 D('farfar','tid','Farfars tid',{t:'När farfar var liten'},`<circle cx="30" cy="22" r="6" fill="#eceff3"/><circle cx="40" cy="12" r="5" fill="#eceff3"/><path d="M24 44 V30 H34 V44" fill="#5d5864"/><rect x="16" y="44" width="46" height="28" rx="5" fill="${B}"/><rect x="58" y="28" width="26" height="44" rx="3" fill="${R}"/><rect x="64" y="34" width="14" height="11" fill="#cfe9ff"/><circle cx="30" cy="76" r="9" fill="${Y}"/><circle cx="68" cy="76" r="9" fill="${Y}"/><path d="M10 88 H92"/>`);
-D('nutid','tid','I dag',{t:'Alldeles nyss, en helt vanlig tisdag'},`<path d="M18 30 q0-8 8-8 h48 q8 0 8 8 v54 H18Z" fill="#fff"/><path d="M18 30 q0-8 8-8 h48 q8 0 8 8 v8 H18Z" fill="${R}"/><path d="M34 14 v14 M66 14 v14"/><circle cx="50" cy="62" r="11" fill="${Y}"/><path d="M50 44 v4 M50 76 v4 M32 62 h4 M64 62 h4 M38 50 l3 3 M62 50 l-3 3 M38 74 l3-3 M62 74 l-3-3"/>`);
+D('nutid','tid','I dag',{t:'Alldeles nyss, en helt vanlig tisdag'},`<path d="M18 30 q0-8 8-8 h48 q8 0 8 8 v55 H18Z" fill="#fff"/><path d="M18 30 q0-8 8-8 h48 q8 0 8 8 v8 H18Z" fill="${R}"/><path d="M34 14 v14 M66 14 v14"/><circle cx="50" cy="62" r="11" fill="${Y}"/><path d="M50 44 v4 M50 76 v4 M32 62 h4 M64 62 h4 M38 50 l3 3 M62 50 l-3 3 M38 74 l3-3 M62 74 l-3-3"/>`);
 D('framtid','tid','Framtiden',{t:'Om hundra år, när bilarna kan flyga'},`<path d="M30 54 q20-34 40 0" fill="#cfe9ff"/>${E(45,44,2.5)}${E(55,44,2.5)}<ellipse cx="50" cy="58" rx="40" ry="12" fill="#7fd0c4"/><circle cx="28" cy="58" r="3" fill="${Y}"/><circle cx="50" cy="62" r="3" fill="${Y}"/><circle cx="72" cy="58" r="3" fill="${Y}"/><path d="M34 74 l-6 14 M50 74 v16 M66 74 l6 14" stroke="${O}"/>`);
-D('sagotid','tid','Det var en gång',{t:'Det var en gång'},`<path d="M8 32 q22-10 42 4 q20-14 42-4 v54 q-22-8-42 4 q-20-12-42-4Z" fill="#fff"/><path d="M50 36 v54"/><path d="M18 46 q12-4 24 2 M18 56 q12-4 24 2 M58 48 q12-6 24-2 M58 58 q12-6 24-2" stroke="#b7aec4"/>${star(28,16,8,Y)}${star(72,12,6,Y)}${star(52,10,4,Pk)}`);
+D('sagotid','tid','Det var en gång',{t:'Det var en gång'},`<path d="M8 32 q22-10 42 4 q20-14 42-4 v55 q-22-8-42 4 q-20-12-42-4Z" fill="#fff"/><path d="M50 36 v55"/><path d="M18 46 q12-4 24 2 M18 56 q12-4 24 2 M58 48 q12-6 24-2 M58 58 q12-6 24-2" stroke="#b7aec4"/>${star(28,16,8,Y)}${star(72,12,6,Y)}${star(52,10,4,Pk)}`);
 // --- Plats
 D('stad','plats','Staden',{in:'i den stora staden'},`<rect x="10" y="40" width="24" height="50" fill="#f29e7a"/><rect x="34" y="20" width="26" height="70" fill="#7fb3e0"/><rect x="60" y="48" width="30" height="42" fill="${Y}"/><path d="M16 50h6M16 62h6M16 74h6M40 30h6M50 30h4M40 44h6M50 44h4M40 58h6M50 58h4M40 72h6M50 72h4M66 58h6M78 58h6M66 72h6M78 72h6" stroke="#fff" stroke-width="5"/><path d="M4 90 H96"/>`);
 D('skog','plats','Skogen',{in:'i den djupa skogen'},`${pine(26,90,58,'#4c9a50')}${pine(72,90,72,'#3f8a4a')}${pine(48,92,44,'#6cbf5f')}`);
@@ -1203,7 +1223,7 @@ D('hemma','plats','Hemma',{in:'hemma i det lilla huset'},`<path d="M66 30 V14 h9
 D('under','plats','Under sängen',{in:'under sängen i barnrummet'},`<rect x="8" y="40" width="10" height="46" rx="3" fill="${Br}"/><path d="M18 68 H88 V84 H18Z" fill="${K}"/><circle cx="46" cy="76" r="3" fill="${Y}" stroke="none"/><circle cx="57" cy="76" r="3" fill="${Y}" stroke="none"/><path d="M90 68 v18"/><rect x="14" y="44" width="78" height="16" rx="6" fill="#fff"/><path d="M28 44 q24-10 64 0 v16 H28Z" fill="${B}"/><circle cx="22" cy="40" r="8" fill="#fff"/><rect x="8" y="60" width="86" height="8" fill="${Br}"/>`);
 // --- Världen
 D('sverige','varld','Sverige',{in:'i Sverige'},`<path d="M26 86 V56 q0-10 10-10 h22 l6-16 q4-10 12-8 q8 2 8 10 l-4 8 h-6 l-4 14 V86 h-8 V66 H42 V86Z" fill="#d93a32"/><path d="M36 54 q6 8 14 0 q6 8 10 0" stroke="${Y}"/><circle cx="46" cy="63" r="3" fill="#5ab0e6" stroke="none"/><path d="M70 22 q-8-2-10 6 q-2 6 2 12" stroke="${Y}"/>${E(73,26,2)}<path d="M16 90 H84"/>`);
-D('kina','varld','Kina',{in:'i Kina'},`<path d="M50 6 v10"/><rect x="38" y="16" width="24" height="8" rx="2" fill="${Y}"/><ellipse cx="50" cy="50" rx="30" ry="26" fill="#e43b2f"/><path d="M50 24 v54 M34 28 q-10 22 0 44 M66 28 q10 22 0 44"/><rect x="38" y="74" width="24" height="8" rx="2" fill="${Y}"/><path d="M50 82 v12 M46 84 l-2 10 M54 84 l2 10" stroke="${Y}"/>`);
+D('kina','varld','Kina',{in:'i Kina'},`<path d="M50 6 v10"/><rect x="38" y="16" width="24" height="8" rx="2" fill="${Y}"/><ellipse cx="50" cy="50" rx="30" ry="26" fill="#e43b2f"/><path d="M50 24 v55 M34 28 q-10 22 0 44 M66 28 q10 22 0 44"/><rect x="38" y="74" width="24" height="8" rx="2" fill="${Y}"/><path d="M50 82 v12 M46 84 l-2 10 M54 84 l2 10" stroke="${Y}"/>`);
 D('egypten','varld','Egypten',{in:'i Egypten, vid pyramiderna'},`<circle cx="80" cy="22" r="11" fill="${Y}"/><path d="M4 88 L36 36 L68 88Z" fill="#f0c56a"/><path d="M36 36 L68 88 H52Z" fill="#d9a548"/><path d="M50 88 L72 52 L94 88Z" fill="#f0c56a"/><path d="M0 90 H100"/>`);
 D('frankrike','varld','Frankrike',{in:'i Paris i Frankrike'},`<path d="M50 4 V14"/><path d="M46 14 h8 l8 40 H38Z" fill="#a37b5a"/><path d="M36 54 h28 l14 34 h-12 q-8-18-16-18 q-8 0-16 18 H22Z" fill="#a37b5a"/><path d="M34 54 h32 M40 34 h20" stroke-width="4"/><path d="M8 90 H92"/>`);
 D('arktis','varld','Arktis',{in:'i Arktis, där isen aldrig smälter'},`${star(18,18,7,'#bfe3ff')}${star(84,26,5,'#bfe3ff')}<path d="M14 82 q0-46 36-46 q36 0 36 46Z" fill="#f4f8fc"/><path d="M16 66 H84 M22 50 H78 M34 40 v10 M58 38 v12 M28 66 v16 M50 50 v16 M72 66 v16" stroke="#9cc4e0"/><path d="M14 82 q0-46 36-46 q36 0 36 46Z"/><path d="M40 82 V70 q10-12 20 0 V82Z" fill="#46607a"/><path d="M4 84 H96"/>`);
@@ -1269,7 +1289,7 @@ D('midsommar','tid','Midsommar',{t:'På midsommarafton, när det aldrig blev rik
 D('halloween','tid','Halloween',{t:'En mörk höstkväll, på halloween'},`<path d="M48 26 q2-10 8-14" stroke="#3f8a4a" stroke-width="5"/><ellipse cx="50" cy="60" rx="36" ry="30" fill="${O}"/><path d="M50 30 q-10 30 0 60 M50 30 q10 30 0 60 M30 36 q-12 24 0 48 M70 36 q12 24 0 48" stroke="#c46d1e"/><path d="M34 52 l8-8 l4 10Z M66 52 l-8-8 l-4 10Z" fill="${K}"/><path d="M36 68 q14 12 28 0 l-4 4 l-4-4 l-4 4 l-4-4 l-4 4 l-4-4Z" fill="${K}"/>`);
 D('vinter','tid','Vinternatt',{t:'En kall och stjärnklar vinternatt'},`<path d="M30 64 l-14-8 M70 64 l14-8" stroke="#7a4a26"/><circle cx="50" cy="70" r="20" fill="#fff"/><circle cx="50" cy="38" r="14" fill="#fff"/><rect x="42" y="12" width="16" height="14" fill="${K}"/><path d="M35 26 h30" stroke-width="4"/>${E(45,36,2)}${E(55,36,2)}<path d="M50 40 l10 3 l-10 2Z" fill="${O}"/><path d="M38 52 h24" stroke="${R}" stroke-width="5"/>${star(16,16,5,'#cfe9ff')}${star(86,20,5,'#cfe9ff')}`);
 D('nojesfalt','plats','Nöjesfältet',{in:'på nöjesfältet'},`<path d="M50 44 L34 92 M50 44 L66 92 M24 92 H76"/><circle cx="50" cy="44" r="32"/><path d="M50 12 V76 M18 44 H82 M27 21 L73 67 M73 21 L27 67" stroke="#b7aec4"/><circle cx="50" cy="44" r="5" fill="${Y}"/>${[[50,12,R],[82,44,B],[50,76,G],[18,44,Y],[73,21,Pk],[27,67,O],[73,67,P],[27,21,'#7fd0c4']].map(([x,y,c])=>`<rect x="${x-6}" y="${y-2}" width="12" height="10" rx="3" fill="${c}"/>`).join('')}`);
-D('tradkoja','plats','Trädkojan',{in:'uppe i trädkojan'},`<path d="M44 92 V40 h12 v54" fill="#8a5a3c"/><circle cx="50" cy="28" r="26" fill="#5cae5a"/><circle cx="26" cy="42" r="14" fill="#5cae5a"/><circle cx="74" cy="42" r="14" fill="#5cae5a"/><path d="M30 54 L50 40 L70 54Z" fill="${R}"/><rect x="34" y="54" width="32" height="20" fill="#e6b26a"/><rect x="44" y="58" width="10" height="10" fill="#cfe9ff"/><path d="M62 74 V92 M70 74 V92 M62 80 h8 M62 86 h8"/>`);
+D('tradkoja','plats','Trädkojan',{in:'uppe i trädkojan'},`<path d="M44 92 V40 h12 v55" fill="#8a5a3c"/><circle cx="50" cy="28" r="26" fill="#5cae5a"/><circle cx="26" cy="42" r="14" fill="#5cae5a"/><circle cx="74" cy="42" r="14" fill="#5cae5a"/><path d="M30 54 L50 40 L70 54Z" fill="${R}"/><rect x="34" y="54" width="32" height="20" fill="#e6b26a"/><rect x="44" y="58" width="10" height="10" fill="#cfe9ff"/><path d="M62 74 V92 M70 74 V92 M62 80 h8 M62 86 h8"/>`);
 D('skola','plats','Förskolan',{in:'på förskolan'},`<path d="M10 46 L50 20 L90 46Z" fill="${R}"/><rect x="16" y="46" width="68" height="44" fill="#f2c27a"/><rect x="24" y="54" width="14" height="12" fill="#cfe9ff"/><rect x="62" y="54" width="14" height="12" fill="#cfe9ff"/><path d="M42 90 V70 h16 v20" fill="${B}"/><circle cx="50" cy="36" r="6" fill="${Y}"/><path d="M4 90 H96"/>`);
 D('sjo','plats','Sjön',{in:'vid den blanka sjön'},`${pine(18,48,30,'#4c9a50')}${pine(84,46,26,'#3f8a4a')}<path d="M0 58 q50-14 100 0 V100 H0Z" fill="#6ab8e6"/><path d="M10 74 q8-4 16 0 M60 84 q8-4 16 0" stroke="#fff"/><ellipse cx="28" cy="66" rx="10" ry="4" fill="#5cae5a"/><circle cx="30" cy="63" r="3" fill="${Pk}"/><path d="M58 64 q0-12 12-10 q8 0 8 8 h6 l-4 4 q2 10-14 10 q-10 0-8-12Z" fill="${Y}"/>${E(72,58,1.8)}`);
 D('underhavet','plats','Under havet',{in:'nere på havets botten'},`<path d="M20 92 q-8-20 2-34 q-8-12 0-24 M80 92 q8-18-2-30" stroke="#3fae5a" stroke-width="5"/><path d="M36 50 q14-14 30 0 q-16 14-30 0Z" fill="${O}"/><path d="M66 50 l10-8 v16Z" fill="${O}"/>${E(43,48,2)}<circle cx="34" cy="26" r="4"/><circle cx="40" cy="15" r="3"/><path d="M42 92 q4-10 8 0 q4-10 8 0Z" fill="${Pk}"/>`);
@@ -1867,7 +1887,7 @@ function boxTo(el,box){if(!el||!box)return;const rr=el.getBoundingClientRect(),b
 })();
 /* i Claude: loggen sparas i artefaktens databas så att Claude kan läsa den direkt */
 (async()=>{if(window.SV_AI||!window.claude||!claude.use)return;let db=null;try{db=await claude.use('db')}catch(e){}if(!db)return;
-  const push=async()=>{if(!DBG.takeDirty())return;try{await db.doc('logg/'+DBG.sid).set({v:'v54',start:DBG.t0,upd:Date.now(),ua:(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0],lines:DBG.session().slice(-220)})}catch(e){}};
+  const push=async()=>{if(!DBG.takeDirty())return;try{await db.doc('logg/'+DBG.sid).set({v:'v55',start:DBG.t0,upd:Date.now(),ua:(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0],lines:DBG.session().slice(-220)})}catch(e){}};
   setTimeout(push,4000);setInterval(push,15000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push()})})();
 document.addEventListener('click',e=>{if(e.target&&e.target.id==='dbgOpen'){e.stopPropagation();showDiag('Felsökningslogg','')}},true);
 /* ============ lås zoom (nyp, dubbeltryck) ============ */
@@ -2643,7 +2663,7 @@ const LT={ac:null,
   t8(){Unlock.start();setTimeout(()=>{this.t1();setTimeout(()=>this.r(8,document.getElementById('lt-1').textContent),500)},300)},
   diag(){let all=0,sv=0;try{const v=speechSynthesis.getVoices();all=v.length;sv=v.filter(x=>/^sv/i.test(x.lang)).length}catch(e){}const os=(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0].replace(/_/g,'.');return `Talsyntes: ${'speechSynthesis' in window?'finns':'saknas'} · röster: ${all} (svenska: ${sv}) · ${os}`}
 };
-function soundTestHTML(){return `<button class="chipbtn" id="dbgOpen" style="align-self:flex-start">🩺 Felsökningslogg</button><details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v54)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
+function soundTestHTML(){return `<button class="chipbtn" id="dbgOpen" style="align-self:flex-start">🩺 Felsökningslogg</button><details class="ltest"><summary>Hör du inget? <small style="opacity:.6">(v55)</small></summary><ol class="mini sthelp"><li>Höj volymen.</li><li>På iPhone: slå av ljudlöst-knappen på sidan av telefonen.</li><li>Tryck här och lyssna: <button class="kc" data-lt="7">Testa ljudet</button> <span class="mini" id="lt-7"></span></li></ol></details>`}
 
 /* ============ film export ============ */
 const FW=1080,FH=1350,IX=60,IY=60,IW=960,IH=720;
@@ -3171,7 +3191,7 @@ async function openStudioInner(st,at){
 }
 function closeStudio(){SW.phase=null;swPersist();swWake(false);stStop();liveRelease();BG.paused=false;try{localStorage.removeItem('sv:stuResume')}catch(e){}STU.state='idle';$('#modal').innerHTML='';if(S.view==='read'){renderSheet();updRecBtn()}}
 function showDiag(title,detail){
-  const log=['Sagoverkstaden v54 · '+(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' · '+(window.DBGgeo?DBGgeo():''),...DBG.get().slice(-250)].join('\n');const inClaude=!window.SV_AI;
+  const log=['Sagoverkstaden v55 · '+(navigator.userAgent.match(/(iPhone OS [\d_]+|iPad|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' · '+(window.DBGgeo?DBGgeo():''),...DBG.get().slice(-250)].join('\n');const inClaude=!window.SV_AI;
   $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="dgh"><div class="sheet"><h2 id="dgh">${esc(title)}</h2>${detail?`<p class="note">${esc(detail)}</p>`:''}<p class="mini">${inClaude?'Loggen skickas automatiskt till Claude i bakgrunden. Den innehåller inga namn eller sagotexter.':'Tryck <b>Dela</b> och skicka loggen till Claude i chatten, så går det att se vad som gick långsamt eller fel. Den innehåller inga namn eller sagotexter.'}</p><pre class="dglog" id="dgLog">${esc(log)||'(tom logg)'}</pre><div class="row" style="justify-content:space-between"><button class="btn sec" id="dgClear">Rensa loggen</button><span class="row"><button class="btn sec" id="dgCopy">Kopiera</button>${navigator.share?'<button class="btn sec" id="dgShare">Dela</button>':''}<button class="btn" id="dgClose">Stäng</button></span></div></div></div>`;
   const m=$('#modal');m.onchange=null;
   m.onclick=e=>{const t=e.target;if(t.id==='dgClose'||t.classList.contains('mback')){m.innerHTML='';return}
