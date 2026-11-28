@@ -60,14 +60,27 @@ function bestModel(ids,prefs){for(const re of prefs){const m=ids.filter(i=>re.te
 const ENGINES={
   gemini:{label:'Google Gemini',key:true,keyUrl:'https://aistudio.google.com/apikey',note:'Gratis nyckel med ett Google-konto.',
     async model(c){if(c.geminiModel)return c.geminiModel;if(ENGINES.gemini._m)return ENGINES.gemini._m;
-      try{const r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(c.geminiKey));const j=await r.json();
+      try{let r;try{r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(c.geminiKey));if(!r.ok)throw new Error('status '+r.status)}catch(e1){DBGlog('Gemini modellista med ?key: '+e1.message+' – provar nyckel i huvud');r=await realFetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':c.geminiKey}});ENGINES.gemini._hdr=true}
+        DBGlog('Gemini modellista '+r.status);const j=await r.json();
         const ids=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(i=>/^gemini/.test(i)&&!/(image|tts|live|audio|embedding|computer|thinking-exp|vision)/.test(i));
         return ENGINES.gemini._m=bestModel(ids,[/^gemini-3[.\d]*-flash(-preview)?$/,/^gemini-3[.\d]*-flash/,/^gemini-[\d.]+-flash$/,/flash/,/pro/])}catch(e){return'gemini-3-flash-preview'}},
+    /* lite tänkande = första orden kommer snabbt; telefonen tappar annars ibland en tyst uppkoppling. Nätverksfel innan text kommit provas en gång till. */
     async run(input,o,c){const model=await this.model(c);const m=msgs(input);
-      const body={contents:m.map(x=>({role:x.role==='assistant'?'model':'user',parts:[{text:x.content}]})),generationConfig:{temperature:.9}};
-      const r=await realFetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(c.geminiKey)}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:o.signal});
-      if(!r.ok)throw await apiErr(r,'Gemini');
-      return sse(r,t=>o.onText&&o.onText({text:t}),j=>(((j.candidates||[])[0]||{}).content||{parts:[]}).parts.map(p=>p.text||'').join(''))}},
+      const think=/^gemini-3/.test(model)?{thinkingLevel:'low'}:/^gemini-2\.5-flash/.test(model)?{thinkingBudget:0}:null;
+      const mk=th=>({contents:m.map(x=>({role:x.role==='assistant'?'model':'user',parts:[{text:x.content}]})),generationConfig:Object.assign({temperature:.9},th?{thinkingConfig:th}:{})});
+      let th=think;
+      for(let tries=0;;tries++){const t0=Date.now();let got=0;
+        try{DBGlog('Gemini '+model+(th?' (lite tänkande)':'')+(tries?' – nytt försök':''));
+          const hdr=!!this._hdr,base=`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
+          const r=await realFetch(hdr?base:base+'&key='+encodeURIComponent(c.geminiKey),{method:'POST',headers:Object.assign({'content-type':'application/json'},hdr?{'x-goog-api-key':c.geminiKey}:{}),body:JSON.stringify(mk(th)),signal:o.signal});
+          DBGlog('Gemini svarade '+r.status+(this._hdr?' (nyckel i huvud)':'')+' efter '+Math.round((Date.now()-t0)/1000)+' s');
+          if(!r.ok){const er=await apiErr(r,'Gemini');if(th&&r.status===400&&/thinking/i.test(er.message)){th=null;continue}throw er}
+          o.onAlive&&o.onAlive();
+          const out=await sse(r,t=>{if(!got)DBGlog('Gemini första text efter '+Math.round((Date.now()-t0)/1000)+' s');got=t.length;o.onText&&o.onText({text:t})},j=>(((j.candidates||[])[0]||{}).content||{parts:[]}).parts.filter(p=>!p.thought).map(p=>p.text||'').join(''));
+          return out}
+        catch(e){if(e&&e.name==='AbortError')throw e;if(e&&e.code)throw e;
+          DBGlog('Gemini nätverksfel efter '+Math.round((Date.now()-t0)/1000)+' s ('+got+' tecken): '+(e&&e.message));
+          if(tries<2&&!got){if(tries===0)this._hdr=!this._hdr;o.onAlive&&o.onAlive();continue}throw e}}}},
   claude:{label:'Claude (Anthropic)',key:true,keyUrl:'https://console.anthropic.com/settings/keys',note:'Kostar en liten summa per saga.',
     H(c){return{'x-api-key':c.claudeKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true','content-type':'application/json'}},
     async model(c){if(c.claudeModel)return c.claudeModel;if(this._m)return this._m;try{const r=await realFetch('https://api.anthropic.com/v1/models?limit=100',{headers:this.H(c)});const j=await r.json();const ids=(j.data||[]).map(m=>m.id);return this._m=bestModel(ids,[/sonnet/,/opus/,/haiku/])}catch(e){return'claude-sonnet-5-5'}},
@@ -240,7 +253,7 @@ async function open(after,why){onDone=after||null;let c=cfg();if(IOS&&(c.engine=
       ${opt('auto','Automatiskt med AI','Gratis-AI utan konto, eller en nyckel om du lagt in en. Kräver internet.')}
       ${opt('free','Gratis-AI utan konto',ENGINES.free.note)}
       ${opt('bridge','Din egen AI-app','ChatGPT, Claude, Gemini eller Copilot som du redan har. Frågan kopieras dit och du klistrar in svaret här.')}
-      ${opt('gemini','Google Gemini – gratis nyckel','Skrivs direkt i appen utan klipp och klistra. Nyckeln är gratis med ett Google-konto.')}${keyRow('gemini','Gemini-nyckel (AIza…)')}
+      ${opt('gemini','Google Gemini – gratis nyckel','Skrivs direkt i appen utan klipp och klistra. Nyckeln är gratis med ett Google-konto.')}${keyRow('gemini','Gemini-nyckel (AQ.… eller AIza…)')}
       ${opt('claude','Claude (Anthropic)',ENGINES.claude.note)}${keyRow('claude','Anthropic-nyckel (sk-ant-…)')}
       ${opt('openai','ChatGPT (OpenAI)',ENGINES.openai.note)}${keyRow('openai','OpenAI-nyckel (sk-…)')}
       ${IOS?'':opt('builtin','Inbyggd AI i Chrome/Edge','Lokalt och gratis – '+(stTxt[bi]||bi)+'. Svenska stöds ännu inte officiellt.')}
