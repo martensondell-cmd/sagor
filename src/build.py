@@ -3,7 +3,7 @@
 import os, sys, json
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'dist'); os.makedirs(os.path.join(OUT, 'app'), exist_ok=True)
-SW_VERSION = 'sagor-v30'
+SW_VERSION = 'sagor-v31'
 app = open(os.path.join(HERE, 'sagoverkstaden.html'), encoding='utf-8').read()
 shim = open(os.path.join(HERE, 'shim.js'), encoding='utf-8').read()
 REPL = [
@@ -42,6 +42,6 @@ self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.me
   const own=u.origin===location.origin,font=/fonts\\.(googleapis|gstatic)\\.com$/.test(u.hostname);if(!own&&!font)return;
   const big=own&&(u.pathname.includes('/asr/')?'sagor-asr-1':u.pathname.includes('/tts/')?'sagor-tts-2':'');
   if(big){e.respondWith(caches.open(big).then(c=>c.match(e.request).then(hit=>hit||fetch(e.request).then(r=>{if(r.ok)c.put(e.request,r.clone());return r}))));return}
-  e.respondWith(fetch(e.request).then(r=>{if(r.ok){const cp=r.clone();caches.open(C).then(c=>c.put(e.request,cp))}return r}).catch(()=>caches.match(e.request).then(r=>r||caches.match('index.html'))))});
+  e.respondWith(fetch(e.request,{cache:'no-cache'}).then(r=>{if(r.ok){const cp=r.clone();caches.open(C).then(c=>c.put(e.request,cp))}return r}).catch(()=>caches.match(e.request).then(r=>r||caches.match('index.html'))))});
 """ % SW_VERSION)
 print('ok', os.path.getsize(os.path.join(OUT, 'Sagoverkstaden.html')))
