@@ -369,6 +369,15 @@ a.chipbtn,a.btn{text-decoration:none;display:inline-flex;align-items:center;just
 .plcard{background:var(--paper);color:var(--ink);border:3px solid var(--ink);border-radius:20px;padding:16px 18px;max-width:460px;display:flex;flex-direction:column;gap:10px;text-align:center}
 .kidrow .dot{width:40px;height:40px;border-radius:50%;border:2.5px solid var(--ink);display:grid;place-items:center;font-family:var(--f-display);font-weight:800}
 
+/* barnläget medan sagan läses: boken täcker hela skärmen, inga knappar förrän sagan är slut */
+body.kidread .top,body.kidread #v-read .rbar,body.kidread #v-read .rnav{display:none!important}
+body.kidread #v-read{position:fixed;inset:0;z-index:30;display:flex!important;flex-direction:column;box-sizing:border-box;padding:max(8px,env(safe-area-inset-top,0px)) max(8px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body.kidread #v-read .book{flex:1;height:auto!important;min-height:0!important;margin:0}
+body.kidread #v-read *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.krhold{position:fixed;width:96px;height:96px;margin:-48px 0 0 -48px;pointer-events:none;z-index:60;opacity:0;transition:opacity .25s}
+.krhold.go{opacity:1}.krhold circle{fill:none;stroke-width:8;stroke-linecap:round}
+.krhold .bg{stroke:rgba(255,255,255,.55)}.krhold .fg{stroke:#ffd23f;stroke-dasharray:252;stroke-dashoffset:252;transform:rotate(-90deg);transform-origin:50% 50%}
+.krhold.go .fg{animation:krfill 2.65s linear forwards}@keyframes krfill{to{stroke-dashoffset:0}}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--paper);color:var(--ink);border:3px solid var(--ink);border-radius:999px;padding:.6em 1.2em;font-family:var(--f-display);font-weight:700;z-index:80;box-shadow:0 5px 0 var(--ink);max-width:calc(100% - 32px);text-align:center}
 
 /* scene animations */
@@ -778,7 +787,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)).slice(0,160))});
 addEventListener('pagehide',()=>{DBG.log('sidan stängs/laddas om');DBG.flush()});
 document.addEventListener('visibilitychange',()=>{DBG.log('synlighet: '+document.visibilityState);if(document.hidden)DBG.flush()});
-DBG.log('start v56 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
+DBG.log('start v57 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1964,9 +1973,37 @@ function flip(dir){
 $('#rNext').onclick=()=>{Voice.stop();flip(1)};
 $('#rPrev').onclick=()=>{Voice.stop();flip(-1)};
 $('#rBack').onclick=()=>goHome();
-document.addEventListener('keydown',e=>{if(S.view!=='read'||e.target.closest('input,textarea,select'))return;if(e.key==='ArrowRight'){Voice.stop();flip(1)}if(e.key==='ArrowLeft'){Voice.stop();flip(-1)}});
+document.addEventListener('keydown',e=>{if(S.view!=='read'||e.target.closest('input,textarea,select'))return;if(KR.on){if(e.key==='ArrowRight')KR.go(1);if(e.key==='ArrowLeft')KR.go(-1);return}if(e.key==='ArrowRight'){Voice.stop();flip(1)}if(e.key==='ArrowLeft'){Voice.stop();flip(-1)}});
+/* ============ barnläget: helskärm medan rösten läser ============
+   Boken täcker hela skärmen och inga knappar syns förrän sagan är slut. Barnen bläddrar genom att svajpa
+   (uppläsningen fortsätter från den nya sidan). En vuxen avslutar genom att hålla inne på sidan i 3 sekunder. */
+const KR={on:false,t:null,t0:null,ring:null,
+  want(){return !!(KID.on&&S.view==='read'&&RD.st&&(Voice.on||Rec.on))},
+  sync(){const w=this.want();if(w===this.on)return;this.on=w;document.body.classList.toggle('kidread',w);DBG.log(w?'barnläsning: helskärm':'barnläsning: knapparna tillbaka');
+    if(!w){this.cancel();const m=$('#modal');if(m.querySelector('#krYes'))m.innerHTML=''}
+    requestAnimationFrame(()=>{if(S.view==='read'&&!RD.busy)fitPage()})},
+  go(d){if(RD.busy)return;const to=RD.i+d;if(to<0||to>=nSheets())return;Voice.stop();flip(d);autoRead();this.on&&DBG.log('barnläsning: bläddrade till '+RD.i)},
+  down(e){if(!this.on||$('#modal').innerHTML)return;this.cancel();this.x=e.clientX;this.y=e.clientY;
+    const r=document.createElement('div');r.className='krhold';r.innerHTML='<svg viewBox="0 0 96 96"><circle class="bg" cx="48" cy="48" r="40"/><circle class="fg" cx="48" cy="48" r="40"/></svg>';
+    r.style.left=e.clientX+'px';r.style.top=e.clientY+'px';document.body.append(r);this.ring=r;
+    this.t0=setTimeout(()=>r.classList.add('go'),350);this.t=setTimeout(()=>{this.cancel();this.ask()},3000)},
+  move(e){if(this.t&&Math.hypot(e.clientX-this.x,e.clientY-this.y)>14)this.cancel()},
+  cancel(){clearTimeout(this.t);clearTimeout(this.t0);this.t=null;if(this.ring){this.ring.remove();this.ring=null}},
+  ask(){if(!this.on)return;DBG.log('barnläsning: hölls inne – frågar om avslut');
+    $('#modal').innerHTML=`<div class="mback" role="dialog" aria-modal="true" aria-labelledby="krh"><div class="sheet" style="width:min(380px,100%);text-align:center;align-items:center">
+      <h2 id="krh">Vill du avsluta sagan?</h2><p class="mini">Uppläsningen stängs av och ni kommer till startsidan.</p>
+      <div class="row" style="justify-content:center;gap:10px;flex-wrap:wrap"><button class="btn sec" id="krNo">Läs vidare</button><button class="btn" id="krYes">Avsluta</button></div></div></div>`;
+    const m=$('#modal'),tm=setTimeout(()=>{if(m.querySelector('#krYes'))m.innerHTML=''},15000);
+    m.onclick=e=>{if(e.target.id==='krYes'){clearTimeout(tm);m.innerHTML='';DBG.log('barnläsning: avslutad av vuxen');goHome()}
+      else if(e.target.id==='krNo'||e.target.classList.contains('mback')){clearTimeout(tm);m.innerHTML=''}};m.onchange=null}};
+setInterval(()=>KR.sync(),250);
+{const v=$('#v-read');v.addEventListener('pointerdown',e=>KR.down(e));v.addEventListener('pointermove',e=>KR.move(e));
+  ['pointerup','pointercancel','pointerleave'].forEach(ev=>v.addEventListener(ev,()=>KR.cancel()));
+  v.addEventListener('contextmenu',e=>{if(KR.on)e.preventDefault()});
+  /* medan barnen lyssnar gör ett tryck ingenting: knappar på sidorna stängs av */
+  v.addEventListener('click',e=>{if(KR.on){e.stopPropagation();e.preventDefault()}},true)}
 let tx=null;$('#book').addEventListener('touchstart',e=>{tx=e.touches[0].clientX},{passive:true});
-$('#book').addEventListener('touchend',e=>{if(tx==null)return;const dx=e.changedTouches[0].clientX-tx;tx=null;if(Math.abs(dx)>55){Voice.stop();flip(dx<0?1:-1)}});
+$('#book').addEventListener('touchend',e=>{if(tx==null)return;const dx=e.changedTouches[0].clientX-tx;tx=null;if(Math.abs(dx)>55){KR.cancel();if(KR.on)return KR.go(dx<0?1:-1);Voice.stop();flip(dx<0?1:-1)}});
 $('#book').addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,st=RD.st;
   if(a==='tag'){const id=b.dataset.kid;RD.tags=RD.tags.includes(id)?RD.tags.filter(x=>x!==id):[...RD.tags,id];b.setAttribute('aria-pressed',RD.tags.includes(id));if(isSaved(st))saveFav(true)}
