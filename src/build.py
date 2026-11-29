@@ -3,7 +3,7 @@
 import os, sys, json
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'dist'); os.makedirs(os.path.join(OUT, 'app'), exist_ok=True)
-SW_VERSION = 'sagor-v34'
+SW_VERSION = 'sagor-v35'
 app = open(os.path.join(HERE, 'sagoverkstaden.html'), encoding='utf-8').read()
 shim = open(os.path.join(HERE, 'shim.js'), encoding='utf-8').read()
 REPL = [

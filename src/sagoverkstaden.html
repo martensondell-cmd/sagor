@@ -778,7 +778,7 @@ addEventListener('error',e=>DBG.log('FEL '+(e.message||'okänt')+' rad '+(e.line
 addEventListener('unhandledrejection',e=>{const r=e.reason;DBG.log('AVVISAD '+(r&&(r.message||r.code)||String(r)).slice(0,160))});
 addEventListener('pagehide',()=>{DBG.log('sidan stängs/laddas om');DBG.flush()});
 document.addEventListener('visibilitychange',()=>{DBG.log('synlighet: '+document.visibilityState);if(document.hidden)DBG.flush()});
-DBG.log('start v55 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
+DBG.log('start v56 '+(navigator.userAgent.match(/(iPhone OS [\d_]+|Android [\d.]+|Mac OS X [\d_.]+|Windows NT [\d.]+)/)||[''])[0]+' '+innerWidth+'x'+innerHeight+(navigator.standalone||matchMedia('(display-mode: standalone)').matches?' hemskärm':'')+(window.self!==window.top?' i ram':''));
 </script>
 <script>
 /* ============ helpers ============ */
@@ -1241,6 +1241,7 @@ function show(v,push=true){
   if(S.view!==v)DBG.log('vy: '+S.view+' → '+v);S.view=v;for(const[k,sel]of Object.entries(VIEWS))$(sel).hidden=k!==v;document.body.classList.toggle('reading',v==='read');
   document.querySelectorAll('.nav .chipbtn').forEach(b=>b.setAttribute('aria-current',(b.dataset.go||(b.id==='homeBtn'?'home':''))===v?'page':'false'));
   if(push&&['home','bygg','hyllan','barnen'].includes(v)){try{history.replaceState(null,'',v==='home'?location.pathname+location.search:'#'+v)}catch(e){}}
+  if(v==='bygg')freshBuild();
   if(v==='home')renderHome();if(v==='bygg')renderBuild();if(v==='hyllan')renderLib();if(v==='barnen')renderKids();
   window.scrollTo({top:0});
 }
@@ -1408,7 +1409,7 @@ const TALK={q:[{k:'vem',t:'Vem ska vara med i sagan?',hint:'Till exempel en drak
         if(this.i!==i0)return;this.st='idle';
         if(!t){this.err='Jag hörde inte riktigt. Säg det en gång till!';this.setMic();return}
         this.ans[q.k]=t;this.render();this.say(pick(['Vad roligt!','Spännande!','Vilken bra idé!','Okej!']))}}).catch(()=>{})},
-  apply(){const add=k=>{if(!S.sel.includes(k)&&S.sel.length<MAXSEL)S.sel.push(k)};
+  apply(){freshBuild();const add=k=>{if(!S.sel.includes(k)&&S.sel.length<MAXSEL)S.sel.push(k)};
     this.found.forEach(add);
     if(this.name&&!this.found.some(k=>I[k].cat==='hjalte')){add('namngiven');S.names.namngiven=this.name}
     S.inStory=S.inStory||[];this.kids.forEach(id=>{if(!S.inStory.includes(id))S.inStory.push(id)});if(S.kids.length)S.listen=S.inStory.length?[...S.inStory]:S.kids.map(k=>k.id);
@@ -1818,7 +1819,9 @@ function genError(msg,retry){
   $('#gOff').onclick=()=>finishStory(offlineStory(GEN.c),'Den här sagan skrevs utan AI.');
 }
 function genSlow(){const g=$('#genR .gen');if(!g||$('#genSlow'))return;DBG.log('sagan: långsam, 30 s utan text');const d=document.createElement('div');d.id='genSlow';d.className='genslow';d.innerHTML='<p class="mini">Det tar lite längre tid än vanligt. Du kan vänta, eller läsa en enklare saga direkt.</p><button class="btn" id="genEasy">Läs en enklare saga nu</button>';g.insertBefore(d,$('#gStop'));$('#genEasy').onclick=()=>{GEN.easy&&GEN.easy()}}
-function finishStory(st,note){clearInterval(GEN.timer);$('#genR').innerHTML='';if(note)st.note=note;openReader(st)}
+/* när en saga är klar ska nästa Ny saga börja från början (inte med förra sagans bilder och namn) */
+function freshBuild(){if(!S.used)return;S.used=false;S.sel=[];S.cat=CATS[0].id;S.names={};S.descs={};S.extra='';S.told='';S.wish='';DBG.log('ny saga: valen nollställda')}
+function finishStory(st,note){S.used=true;clearInterval(GEN.timer);$('#genR').innerHTML='';if(note)st.note=note;openReader(st)}
 
 /* ============ språk ============ */
 const LANG={
