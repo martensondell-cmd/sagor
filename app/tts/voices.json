@@ -1,11 +1,11 @@
 {
-  "uppdaterad": "2026-11-28",
+  "uppdaterad": "2026-12-10",
   "kalla": "Röstlabbet (https://claude.ai/artifact/6uBgrn5wHQ9fhwCK3oHLAT): blindtestets Elo, felandel och licens",
-  "standard": "pv-alma",
+  "standard": "pv-nst",
   "voices": [
-    {"k":"pv-alma","piper":"alma","lang":"sv","ev":"sv","label":"Alma","icon":"mamma","g":"f","speed":0.95,"rl":{"elo":1087,"plats":"Etta bland de svenska rösterna i blindtestet","kat":"Nyhetsuppläsare · Formell presentation","lic":"Gratis med källhänvisning (CC BY 4.0)"}},
-    {"k":"pv-nst","piper":"nst","lang":"sv","ev":"sv","label":"Berättaren","icon":"pappa","g":"m","speed":1.08,"rl":{"elo":1079,"plats":"Tvåa i blindtestet, bäst i kategorin Dramatisk berättare","kat":"Dramatisk berättare","lic":"Helt fri (CC0)"}},
-    {"k":"pv-lisa","piper":"lisa","lang":"sv","ev":"sv","label":"Lisa","icon":"v-flicka","g":"f","speed":0.95,"rl":{"elo":1055,"plats":"Trea i blindtestet","kat":"Nyhetsuppläsare · Hjälpguide","lic":"Licens oklar enligt modellkortet"}},
-    {"k":"pv-alba","piper":"alba","lang":"en","ev":"en-gb-x-rp","label":"Alba (English)","icon":"mamma","g":"f","speed":0.95,"rl":{"elo":1134,"plats":"Top of the English voices in the blind test","kat":"News reader · Help guide","lic":"Free with attribution (CC BY 4.0)"}}
+    {"k":"pv-nst","piper":"nst","lang":"sv","ev":"sv","label":"Berättaren","icon":"pappa","g":"m","speed":1.08,"rl":{"elo":1088,"plats":"Etta i blindtestet Sagoberättare (12 sagomatcher)","kat":"Sagoberättare · Dramatisk berättare","lic":"Helt fri (CC0)"}},
+    {"k":"pv-alma","piper":"alma","lang":"sv","ev":"sv","label":"Alma","icon":"mamma","g":"f","speed":0.95,"rl":{"elo":912,"plats":"Tvåa i blindtestet Sagoberättare (12 sagomatcher)","kat":"Nyhetsuppläsare · Formell presentation","lic":"Gratis med källhänvisning (CC BY 4.0)"}},
+    {"k":"pv-lisa","piper":"lisa","lang":"sv","ev":"sv","label":"Lisa","icon":"v-flicka","g":"f","speed":0.95,"rl":{"elo":1055,"plats":"Trea bland de svenska rösterna i blindtestet över alla röster (ej sagotestad)","kat":"Nyhetsuppläsare · Hjälpguide","lic":"Licens oklar enligt modellkortet"}},
+    {"k":"pv-alba","piper":"alba","lang":"en","ev":"en-gb-x-rp","label":"Alba (English)","icon":"mamma","g":"f","speed":0.95,"rl":{"elo":1105,"plats":"Top of the English Piper voices in the blind test (all voices)","kat":"News reader · Help guide","lic":"Free with attribution (CC BY 4.0)"}}
   ]
 }
